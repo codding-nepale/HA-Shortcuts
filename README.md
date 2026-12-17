@@ -82,9 +82,12 @@ on purpose: every button it could offer would fail.
    Assistant app is fine. The *Install the certificate* button only
    appears there; on a computer the panel shows a link and a QR code to
    carry it across instead, since a profile is no use to the machine.
-2. Tap it. Safari opens on a short page that downloads the profile for
-   you — tap **Allow** when iOS asks. (Safari, even from inside the
-   app: iOS installs a profile from there and from nowhere else.)
+2. Tap it. The app's own browser opens on a short page that downloads
+   the profile for you — tap **Allow** when iOS asks. You stay in the
+   app. (That browser is a real Safari view, which can install a
+   profile; the app's *web view*, where the panel itself runs, cannot.
+   Should iOS refuse it there, the page and the panel both offer
+   **Open in Safari**.)
 3. **Settings → Profile Downloaded**, near the top → **Install**.
 4. **Settings → General → About → Certificate Trust Settings** → switch
    it on.

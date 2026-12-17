@@ -102,20 +102,20 @@
     "zh-Hans": "返回 Home Assistant"
   },
   "safari_only": {
-    "en": "Keep this page in Safari — iOS never installs a profile from inside an app.",
-    "fr": "Gardez cette page dans Safari : iOS n'installe jamais un profil depuis une app.",
-    "de": "Lassen Sie diese Seite in Safari – iOS installiert ein Profil nie aus einer App heraus.",
-    "es": "Mantén esta página en Safari: iOS nunca instala un perfil desde dentro de una app.",
-    "it": "Lascia questa pagina in Safari: iOS non installa mai un profilo da dentro un'app.",
-    "nl": "Houd deze pagina in Safari: iOS installeert een profiel nooit vanuit een app.",
-    "pt": "Mantenha esta página no Safari: o iOS nunca instala um perfil a partir de uma app.",
-    "pl": "Zostaw tę stronę w Safari — iOS nigdy nie instaluje profilu z wnętrza aplikacji.",
-    "cs": "Nechte tuto stránku v Safari – iOS profil z aplikace nikdy nenainstaluje.",
-    "sk": "Nechajte túto stránku v Safari – iOS profil z aplikácie nikdy nenainštaluje.",
-    "da": "Behold denne side i Safari – iOS installerer aldrig en profil inde fra en app.",
-    "nb": "La denne siden bli i Safari – iOS installerer aldri en profil inne i en app.",
-    "sv": "Låt den här sidan vara kvar i Safari – iOS installerar aldrig en profil inifrån en app.",
-    "ru": "Оставьте эту страницу в Safari: iOS не устанавливает профиль из приложения.",
-    "zh-Hans": "请让此页面留在 Safari 中：iOS 不会在 App 内安装描述文件。"
+    "en": "If iOS refuses the profile here, open this link in Safari instead.",
+    "fr": "Si iOS refuse le profil ici, ouvrez plutôt ce lien dans Safari.",
+    "de": "Lehnt iOS das Profil hier ab, öffnen Sie diesen Link stattdessen in Safari.",
+    "es": "Si iOS rechaza aquí el perfil, abre este enlace en Safari.",
+    "it": "Se iOS rifiuta qui il profilo, apri questo link in Safari.",
+    "nl": "Weigert iOS het profiel hier, open deze link dan in Safari.",
+    "pt": "Se o iOS recusar aqui o perfil, abra esta ligação no Safari.",
+    "pl": "Jeśli iOS odrzuci tu profil, otwórz ten link w Safari.",
+    "cs": "Pokud iOS profil zde odmítne, otevřete tento odkaz v Safari.",
+    "sk": "Ak iOS profil tu odmietne, otvorte tento odkaz v Safari.",
+    "da": "Afviser iOS profilen her, så åbn dette link i Safari.",
+    "nb": "Avviser iOS profilen her, åpne denne lenken i Safari.",
+    "sv": "Nekar iOS profilen här, öppna den här länken i Safari.",
+    "ru": "Если iOS отклонит профиль здесь, откройте эту ссылку в Safari.",
+    "zh-Hans": "如果 iOS 在这里拒绝描述文件，请改在 Safari 中打开此链接。"
   }
 }

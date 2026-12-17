@@ -81,7 +81,7 @@ const STYLE = `
              text-decoration: none;
              background: var(--primary-color, #03a9f4);
              color: var(--text-primary-color, #fff); }
-  button.quiet { background: transparent;
+  button.quiet, a.button.quiet { background: transparent;
                  color: var(--primary-color, #03a9f4); }
   button.danger { background: transparent;
                   color: var(--error-color, #db4437); }
@@ -257,9 +257,22 @@ class IosShortcutsPanel extends HTMLElement {
         }
       },
     });
-    holder.append(this._node("div", {
-      className: "row", children: [copy],
-    }));
+    const row = this._node("div", { className: "row", children: [copy] });
+
+    // The way out, for the phone the app's own browser lets down.
+    // x-safari-https: is how a page leaves someone else's browser for
+    // Safari, and the app passes it to the system untouched.
+    if (IN_COMPANION_APP) {
+      const safari = this._node("a", {
+        className: "button quiet", text: words.open_in_safari,
+      });
+      safari.href = throughSafari(url);
+      safari.target = NEW_WINDOW;
+      safari.rel = "noopener";
+      row.append(safari);
+    }
+
+    holder.append(row);
     holder.append(this._qrCode(url));
   }
 
@@ -298,14 +311,20 @@ class IosShortcutsPanel extends HTMLElement {
   }
 
   /** The address goes on the element itself, so the tap is a tap on a
-   *  link and nothing has to run first. */
+   *  link and nothing has to run first.
+   *
+   *  Inside the app the address stays an ordinary web one, and only
+   *  the new window is asked for. That hands it to the app's own
+   *  browser, which is a real Safari view rather than the app's web
+   *  view: it can install a configuration profile, and it does not
+   *  add the parameter that breaks the signature. The phone never
+   *  leaves the app. Safari itself is kept in reserve, on the link
+   *  shown underneath. */
   _dress(anchor, url) {
+    anchor.href = url;
     if (IN_COMPANION_APP) {
-      anchor.href = throughSafari(url);
       anchor.target = NEW_WINDOW;
       anchor.rel = "noopener";
-    } else {
-      anchor.href = url;
     }
   }
 
@@ -374,8 +393,8 @@ class IosShortcutsPanel extends HTMLElement {
       return;
     }
     // A new window, never a plain navigation: that is the only form
-    // the app passes to the system.
-    window.open(throughSafari(url), NEW_WINDOW, "noopener");
+    // the app acts on at all.
+    window.open(url, NEW_WINDOW, "noopener");
     this._trail(holder, url, note);
   }
 
