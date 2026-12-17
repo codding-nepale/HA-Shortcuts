@@ -30,6 +30,18 @@ const ON_APPLE_MOBILE =
 const IN_COMPANION_APP =
   /HomeAssistant|Home ?Assistant\//i.test(navigator.userAgent);
 
+// And it has to leave by the one door the app watches. The app hands
+// an address to the system only when the page asks for a *new
+// window*: a link with target="_blank", or window.open. An ordinary
+// navigation to a scheme it does not recognise is dropped without a
+// word — which is what happened on the first attempt: nothing opened,
+// and the server never saw a request.
+const NEW_WINDOW = "_blank";
+
+// What the certificate's own link is cached under, where the others
+// use the shortcut's identifier.
+const CERTIFICATE = "certificate";
+
 // How long a fetched link is treated as still good. They last fifteen
 // minutes; ten leaves room for the trip through Safari.
 const LINK_FRESH_MS = 10 * 60 * 1000;
@@ -64,6 +76,11 @@ const STYLE = `
   button { font: inherit; cursor: pointer; border: none; border-radius: 8px;
            padding: 10px 16px; background: var(--primary-color, #03a9f4);
            color: var(--text-primary-color, #fff); }
+  a.button { font: inherit; cursor: pointer; border-radius: 8px;
+             padding: 10px 16px; display: inline-block;
+             text-decoration: none;
+             background: var(--primary-color, #03a9f4);
+             color: var(--text-primary-color, #fff); }
   button.quiet { background: transparent;
                  color: var(--primary-color, #03a9f4); }
   button.danger { background: transparent;
@@ -104,7 +121,9 @@ class IosShortcutsPanel extends HTMLElement {
     this._error = "";
     this._loaded = false;
     this._draft = null;
-    this._installLink = null;
+    // Links already fetched, by shortcut identifier (or CERTIFICATE),
+    // each with the moment it arrived.
+    this._links = new Map();
   }
 
   set hass(hass) {
@@ -180,16 +199,12 @@ class IosShortcutsPanel extends HTMLElement {
       // Only here: on anything else the button would download a
       // profile the machine cannot use.
       //
-      // The link is fetched now rather than on the tap. Asking for it
-      // on the tap means waiting for a round trip, and by the time the
-      // answer arrives the tap no longer counts as a user gesture —
-      // which is exactly what iOS requires before it will leave the
-      // app. Fetched in advance, the button acts on the spot.
-      this._prefetchInstall();
-      row.append(this._node("button", {
-        text: words.install_certificate,
-        onClick: () => this._openCertificate(holder),
-      }));
+      // A real link, not a button, and its address is fetched while
+      // the card is being drawn. Both of those matter. A tap that has
+      // to wait for a round trip is no longer a user gesture by the
+      // time the answer arrives, and only a link opening a new window
+      // makes the app hand the address to the system at all.
+      row.append(this._opener(CERTIFICATE, holder, words.in_app));
     } else {
       card.append(this._node("p", { text: words.iphone_only }));
       row.append(this._node("button", {
@@ -269,37 +284,85 @@ class IosShortcutsPanel extends HTMLElement {
     return link;
   }
 
-  _fresh(entry) {
-    return entry && Date.now() - entry.at < LINK_FRESH_MS;
+  // --- handing the phone over ------------------------------------------
+
+  _cached(key) {
+    const entry = this._links.get(key);
+    return entry && Date.now() - entry.at < LINK_FRESH_MS ? entry : null;
   }
 
-  _prefetchInstall() {
-    if (this._fresh(this._installLink)) return;
-    this._signedLink(null).then(
-      (url) => { this._installLink = { url, at: Date.now() }; },
-      () => {
-        // Whatever went wrong will go wrong again on the tap, and
-        // that is where there is somewhere to say so.
-      },
-    );
+  async _fetchLink(key) {
+    const url = await this._signedLink(key === CERTIFICATE ? null : key);
+    this._links.set(key, { url, at: Date.now() });
+    return url;
   }
 
-  _openCertificate(holder) {
-    if (this._fresh(this._installLink)) {
-      this._handOver(this._installLink.url, holder, this._words.in_app);
-      return;
+  /** The address goes on the element itself, so the tap is a tap on a
+   *  link and nothing has to run first. */
+  _dress(anchor, url) {
+    if (IN_COMPANION_APP) {
+      anchor.href = throughSafari(url);
+      anchor.target = NEW_WINDOW;
+      anchor.rel = "noopener";
+    } else {
+      anchor.href = url;
     }
-    this._signedLink(null).then(
-      (url) => {
-        this._installLink = { url, at: Date.now() };
-        this._handOver(url, holder, this._words.in_app);
-      },
-      (error) => {
-        holder.replaceChildren(this._node("p", {
-          className: "error", text: this._message(error),
-        }));
-      },
-    );
+  }
+
+  /** A link that installs something on this phone: dressed as soon as
+   *  its address arrives, and still working if it is tapped first. */
+  _opener(key, holder, note = "") {
+    const anchor = this._node("a", {
+      className: "button", text: this._words.install_certificate,
+    });
+    if (key !== CERTIFICATE) anchor.textContent = this._words.install;
+
+    const ready = this._cached(key);
+    if (ready) {
+      this._dress(anchor, ready.url);
+    } else {
+      this._fetchLink(key).then(
+        (url) => this._dress(anchor, url),
+        () => {
+          // Whatever went wrong will go wrong again on the tap, and
+          // that is where there is somewhere to say so.
+        },
+      );
+    }
+
+    anchor.addEventListener("click", (event) => {
+      if (anchor.href) {
+        // The browser is already following it; this only leaves a
+        // trail behind.
+        this._trail(holder, this._cached(key)?.url ?? "", note);
+        return;
+      }
+      event.preventDefault();
+      this._fetchLink(key).then(
+        (url) => {
+          this._dress(anchor, url);
+          this._handOver(url, holder, note);
+        },
+        (error) => {
+          holder.replaceChildren(this._node("p", {
+            className: "error", text: this._message(error),
+          }));
+        },
+      );
+    });
+    return anchor;
+  }
+
+  /** Nothing reports whether the handover worked — the app either
+   *  left for Safari or quietly ignored the address. So the link is
+   *  laid out in the open a moment later: no cost when Safari did
+   *  open, and the whole rescue when it did not. */
+  _trail(holder, url, note) {
+    if (!IN_COMPANION_APP || !url) return;
+    holder.replaceChildren(
+      this._node("p", { text: this._words.opening_safari }));
+    window.setTimeout(
+      () => this._renderLink(holder, url, note), FALLBACK_DELAY_MS);
   }
 
   _handOver(url, holder, note = "") {
@@ -310,18 +373,10 @@ class IosShortcutsPanel extends HTMLElement {
       window.location.href = url;
       return;
     }
-
-    holder.replaceChildren(
-      this._node("p", { text: this._words.opening_safari }));
-    window.location.href = throughSafari(url);
-
-    // Nothing reports whether that worked — the app either left for
-    // Safari or quietly ignored an address it did not recognise. So
-    // the link is laid out in the open a moment later, which costs
-    // nothing when Safari did open and is the whole rescue when it
-    // did not.
-    window.setTimeout(
-      () => this._renderLink(holder, url, note), FALLBACK_DELAY_MS);
+    // A new window, never a plain navigation: that is the only form
+    // the app passes to the system.
+    window.open(throughSafari(url), NEW_WINDOW, "noopener");
+    this._trail(holder, url, note);
   }
 
   async _setCertificate(installed) {
@@ -461,25 +516,17 @@ class IosShortcutsPanel extends HTMLElement {
 
       const holder = this._node("div");
       const buttons = this._node("div", { className: "row" });
-      buttons.append(this._node("button", {
-        text: words.install,
-        onClick: async () => {
-          if (!ON_APPLE_MOBILE) {
-            await this._showLink(holder, item.id);
-            return;
-          }
-          try {
-            // Same detour as the certificate: a file fetched inside
-            // the app's web view arrives with a parameter the link was
-            // not signed for, and is refused.
-            this._handOver(await this._signedLink(item.id), holder);
-          } catch (error) {
-            holder.replaceChildren(this._node("p", {
-              className: "error", text: this._message(error),
-            }));
-          }
-        },
-      }));
+      if (ON_APPLE_MOBILE) {
+        // Same detour as the certificate: a file fetched inside the
+        // app's web view arrives with a parameter the link was not
+        // signed for, and is refused.
+        buttons.append(this._opener(item.id, holder));
+      } else {
+        buttons.append(this._node("button", {
+          text: words.install,
+          onClick: () => this._showLink(holder, item.id),
+        }));
+      }
       buttons.append(this._node("button", {
         className: "danger",
         text: words.remove,

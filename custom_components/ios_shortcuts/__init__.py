@@ -33,6 +33,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from . import api, identity as identity_module
 from .const import (
@@ -168,11 +169,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_PATH, str(static), False)])
 
+    # The version rides along in the address. Without it a phone that
+    # already has the panel in its cache keeps running the old one
+    # after an update, and the bug just fixed is still there to see.
+    integration = await async_get_integration(hass, DOMAIN)
+
     await panel_custom.async_register_panel(
         hass,
         webcomponent_name="ios-shortcuts-panel",
         frontend_url_path=PANEL,
-        module_url=f"{STATIC_PATH}/panel.js",
+        module_url=f"{STATIC_PATH}/panel.js?v={integration.version}",
         sidebar_title="iOS Shortcuts",
         sidebar_icon="mdi:apple",
         require_admin=True,
