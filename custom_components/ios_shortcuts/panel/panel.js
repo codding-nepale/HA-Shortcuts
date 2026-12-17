@@ -79,6 +79,44 @@ function throughSafari(url) {
     .replace(/^http:\/\//i, "x-safari-http://");
 }
 
+// How an answer-to-be is parked inside the payload while it is still
+// a JavaScript object. It comes back out as {name} — unquoted for a
+// number, quoted for text — once the object has been written as JSON.
+// Two at signs, because JSON leaves them alone where it would escape
+// a control character.
+const ASK = "@@";
+
+// A question's name is not free-form: the payload refers to it
+// between braces and the server checks the spelling, so whatever the
+// field is called has to be filed down to an identifier first.
+function safeName(text) {
+  const cleaned = String(text).replace(/[^A-Za-z0-9_]/g, "_");
+  return /^[A-Za-z_]/.test(cleaned) ? cleaned : `f_${cleaned}`;
+}
+
+// Home Assistant groups some of a service's fields into collapsible
+// sections. Only the leaves are settings; the sections are furniture.
+function flatFields(fields, into = {}) {
+  for (const [key, field] of Object.entries(fields || {})) {
+    if (!field || typeof field !== "object") continue;
+    if (field.fields) flatFields(field.fields, into);
+    else into[key] = field;
+  }
+  return into;
+}
+
+// A field's selector, reduced to the handful of shapes this editor
+// knows how to draw. Anything unfamiliar becomes a text box, which is
+// never wrong — only plainer than it could be.
+function shapeOf(field) {
+  const selector = field?.selector || {};
+  if ("number" in selector) return "number";
+  if ("boolean" in selector) return "boolean";
+  if ("select" in selector) return "select";
+  if ("entity" in selector) return "entity";
+  return "text";
+}
+
 // What the server sends is the moment trust was recorded, and nothing
 // else: whether a phone is trusted is read off that. Working it out
 // here rather than storing the conclusion keeps a value that could go
@@ -148,6 +186,29 @@ const STYLE = `
          overflow-wrap: anywhere; }
   .error { color: var(--error-color, #db4437); }
   .link { overflow-wrap: anywhere; font-size: .85rem; }
+
+  /* The editor reads as a run of steps, one under the next, joined by
+     a short wire. One column at any width, so a phone gets the same
+     thing a desktop does rather than a squeezed version of it. */
+  .flow { display: flex; flex-direction: column; }
+  .step { border: 1px solid var(--divider-color, #e0e0e0);
+          border-radius: 12px; padding: 12px 14px; }
+  .stephead { display: flex; align-items: center; gap: 10px; }
+  .stephead h3 { font-size: 1rem; margin: 0; font-weight: 600; }
+  .badge { display: inline-flex; align-items: center;
+           justify-content: center; width: 26px; height: 26px;
+           flex: 0 0 26px; border-radius: 50%; font-size: .8rem;
+           background: var(--primary-color, #03a9f4);
+           color: var(--text-primary-color, #fff); }
+  .wire { width: 2px; height: 18px; margin-left: 26px;
+          background: var(--divider-color, #e0e0e0); }
+  .setting { border-top: 1px solid var(--divider-color, #e0e0e0);
+             padding: 10px 0; }
+  .setting:first-of-type { border-top: none; }
+  .ask { display: flex; align-items: center; gap: 8px; margin: 8px 0 0;
+         font-size: .85rem; color: var(--secondary-text-color); }
+  .ask input[type="checkbox"] { width: auto; flex: 0 0 auto;
+                                margin: 0; padding: 0; }
 `;
 
 class IosShortcutsPanel extends HTMLElement {
@@ -230,7 +291,7 @@ class IosShortcutsPanel extends HTMLElement {
 
   _field(labelText, value, onInput, { multiline = false, hint = "" } = {}) {
     const wrapper = this._node("div");
-    wrapper.append(this._node("label", { text: labelText }));
+    if (labelText) wrapper.append(this._node("label", { text: labelText }));
     const input = this._node(multiline ? "textarea" : "input");
     input.value = value ?? "";
     input.addEventListener("input", () => onInput(input.value));
@@ -239,6 +300,39 @@ class IosShortcutsPanel extends HTMLElement {
       wrapper.append(this._node("div", { className: "muted", text: hint }));
     }
     return wrapper;
+  }
+
+  _select(labelText, value, options, onChange, { hint = "" } = {}) {
+    const wrapper = this._node("div");
+    if (labelText) wrapper.append(this._node("label", { text: labelText }));
+    const select = this._node("select");
+    for (const option of options) {
+      const node = this._node("option", { text: option.label });
+      node.value = option.value;
+      if (option.value === value) node.selected = true;
+      select.append(node);
+    }
+    select.addEventListener("change", () => onChange(select.value));
+    wrapper.append(select);
+    if (hint) {
+      wrapper.append(this._node("div", { className: "muted", text: hint }));
+    }
+    return wrapper;
+  }
+
+  /** One box in the run, numbered, with a wire drawn above it for all
+   *  but the first. */
+  _step(flow, number, title, body) {
+    if (number > 1) flow.append(this._node("div", { className: "wire" }));
+    const step = this._node("div", { className: "step" });
+    const head = this._node("div", { className: "stephead" });
+    head.append(this._node("span", {
+      className: "badge", text: String(number),
+    }));
+    head.append(this._node("h3", { text: title }));
+    step.append(head);
+    step.append(body);
+    flow.append(step);
   }
 
   // --- the phones -------------------------------------------------------
@@ -745,64 +839,215 @@ class IosShortcutsPanel extends HTMLElement {
   // --- the editor -------------------------------------------------------
 
   _blankDraft() {
-    return { name: "", action: "", payload: "{}", questions: [] };
+    return {
+      id: "",
+      name: "",
+      domain: "",
+      service: "",
+      entity: "",
+      // What each setting is set to, which ones Siri should ask about
+      // instead, and how it should word the question.
+      values: {},
+      ask: {},
+      prompts: {},
+      advanced: false,
+      // True once the JSON has been taken over by hand; from then on
+      // the choices above stop rewriting it.
+      manual: false,
+      payload: "{}",
+      questions: [],
+    };
   }
 
-  _editor() {
+  _fieldsOf(domain, service) {
+    if (!domain || !service) return {};
+    return flatFields(this._hass?.services?.[domain]?.[service]?.fields);
+  }
+
+  /** Which domains an action can be pointed at, or null when it takes
+   *  no target at all and the question would only be noise. */
+  _targetDomains(domain, service) {
+    const target = this._hass?.services?.[domain]?.[service]?.target;
+    if (!target) return null;
+    const domains = [];
+    for (const rule of [].concat(target.entity || [])) {
+      for (const one of [].concat(rule?.domain || [])) domains.push(one);
+    }
+    return domains.length ? domains : [domain];
+  }
+
+  _entitiesFor(domains) {
+    const states = this._hass?.states || {};
+    const wanted = new Set(domains || []);
+    const rows = [];
+    for (const [id, state] of Object.entries(states)) {
+      if (wanted.size && !wanted.has(id.split(".")[0])) continue;
+      rows.push({ value: id, label: state.attributes?.friendly_name || id });
+    }
+    rows.sort((a, b) => a.label.localeCompare(b.label));
+    return rows;
+  }
+
+  /** The recipe the server is given: an action, a payload carrying a
+   *  placeholder wherever Siri has to ask, and the matching questions.
+   *
+   *  Built from the choices — unless the JSON has been taken over by
+   *  hand, in which case what was typed is what was meant. */
+  _compose(draft) {
+    const action = draft.domain && draft.service
+      ? `${draft.domain}.${draft.service}`
+      : "";
+    if (draft.manual) {
+      return { action, payload: draft.payload, questions: draft.questions };
+    }
+
+    const data = {};
+    const questions = [];
+    const asked = new Set();
+    if (draft.entity) data.entity_id = draft.entity;
+
+    for (const [key, field] of Object.entries(
+      this._fieldsOf(draft.domain, draft.service))) {
+      const shape = shapeOf(field);
+      if (draft.ask[key]) {
+        const name = safeName(key);
+        asked.add(name);
+        data[key] = `${ASK}${name}${ASK}`;
+        questions.push({
+          name,
+          prompt: draft.prompts[key] || field.name || key,
+          type: shape === "number" ? "Number" : "Text",
+        });
+        continue;
+      }
+      const value = draft.values[key];
+      if (value === undefined || value === "") continue;
+      if (shape === "number") {
+        const number = Number(value);
+        data[key] = Number.isFinite(number) ? number : value;
+      } else if (shape === "boolean") {
+        data[key] = value === "true";
+      } else {
+        data[key] = value;
+      }
+    }
+
+    // An answer goes in unquoted when it is a number and quoted when
+    // it is text: the server substitutes it raw, and the result has to
+    // still be JSON either way. Anything that merely looks like a
+    // marker, with no question behind it, is left exactly as typed.
+    const payload = JSON.stringify(data, null, 2).replace(
+      new RegExp(`"${ASK}([A-Za-z_][A-Za-z_0-9]*)${ASK}"`, "g"),
+      (whole, name) => {
+        if (!asked.has(name)) return whole;
+        const question = questions.find((one) => one.name === name);
+        return question.type === "Number" ? `{${name}}` : `"{${name}}"`;
+      });
+
+    return { action, payload, questions };
+  }
+
+  _settingRow(draft, key, field) {
     const words = this._words;
-    const draft = this._draft;
-    const card = this._node("div", { className: "card" });
-    card.append(this._node("h2", { text: words.new_shortcut }));
+    const box = this._node("div", { className: "setting" });
+    const label = field.name || key;
+    const asked = Boolean(draft.ask[key]);
 
-    card.append(this._field(
-      words.name, draft.name, (v) => { draft.name = v; }));
-    card.append(this._field(
-      words.action, draft.action, (v) => { draft.action = v; },
-      { hint: words.hint_action }));
-    card.append(this._field(
-      words.payload, draft.payload, (v) => { draft.payload = v; },
-      { multiline: true, hint: words.hint_payload }));
+    box.append(asked
+      ? this._field(
+        `${label} — ${words.what_siri_asks}`,
+        draft.prompts[key] ?? (field.description || label),
+        (value) => { draft.prompts[key] = value; })
+      : this._settingInput(draft, key, field, label));
 
-    card.append(this._node("label", { text: words.questions }));
+    const toggle = this._node("label", { className: "ask" });
+    const tick = this._node("input");
+    tick.type = "checkbox";
+    tick.checked = asked;
+    tick.addEventListener("change", () => {
+      draft.ask[key] = tick.checked;
+      this._render();
+    });
+    toggle.append(tick);
+    toggle.append(this._node("span", { text: words.ask_each_time }));
+    box.append(toggle);
+    return box;
+  }
+
+  _settingInput(draft, key, field, label) {
+    const words = this._words;
+    const shape = shapeOf(field);
+    const value = draft.values[key] ?? "";
+    const hint = field.description || "";
+    const keep = (chosen) => { draft.values[key] = chosen; };
+
+    if (shape === "boolean") {
+      return this._select(label, value, [
+        { value: "", label: words.choose },
+        { value: "true", label: words.yes },
+        { value: "false", label: words.no },
+      ], keep, { hint });
+    }
+    if (shape === "select") {
+      const options = [].concat(field.selector.select?.options || []).map(
+        (option) => (typeof option === "string"
+          ? { value: option, label: option }
+          : { value: String(option.value),
+              label: option.label ?? String(option.value) }));
+      return this._select(
+        label, value, [{ value: "", label: words.choose }].concat(options),
+        keep, { hint });
+    }
+    if (shape === "entity") {
+      const rows = this._entitiesFor(
+        [].concat(field.selector.entity?.domain || []));
+      return this._select(
+        label, value, [{ value: "", label: words.choose }].concat(rows),
+        keep, { hint });
+    }
+
+    const wrapper = this._field(label, value, keep, { hint });
+    if (shape === "number") {
+      const input = wrapper.querySelector("input");
+      const spec = field.selector.number || {};
+      input.type = "number";
+      // The difference between a keyboard and a keypad, on a phone.
+      input.inputMode = "decimal";
+      if (spec.min !== undefined) input.min = spec.min;
+      if (spec.max !== undefined) input.max = spec.max;
+      if (spec.step !== undefined) input.step = spec.step;
+    }
+    return wrapper;
+  }
+
+  _questionsEditor(draft) {
+    const words = this._words;
+    const holder = this._node("div");
+    holder.append(this._node("label", { text: words.questions }));
+
     draft.questions.forEach((question, index) => {
       const box = this._node("div", { className: "question" });
       const grid = this._node("div", { className: "grid3" });
-
       grid.append(this._field(
         words.question_name, question.name, (v) => { question.name = v; }));
       grid.append(this._field(
         words.question_prompt, question.prompt,
         (v) => { question.prompt = v; }));
-
-      const typeWrapper = this._node("div");
-      typeWrapper.append(this._node("label", { text: words.type_text }));
-      const select = this._node("select");
-      for (const [value, label] of [["Number", words.type_number],
-                                    ["Text", words.type_text]]) {
-        const option = this._node("option", { text: label });
-        option.value = value;
-        if (question.type === value) option.selected = true;
-        select.append(option);
-      }
-      select.addEventListener(
-        "change", () => { question.type = select.value; });
-      typeWrapper.append(select);
-      grid.append(typeWrapper);
-
+      grid.append(this._select(
+        words.type_text, question.type,
+        [{ value: "Number", label: words.type_number },
+         { value: "Text", label: words.type_text }],
+        (v) => { question.type = v; }));
       box.append(grid);
       box.append(this._node("button", {
         className: "danger",
         text: words.remove,
-        onClick: () => {
-          draft.questions.splice(index, 1);
-          this._render();
-        },
+        onClick: () => { draft.questions.splice(index, 1); this._render(); },
       }));
-      card.append(box);
+      holder.append(box);
     });
 
-    const row = this._node("div", { className: "row" });
-    row.append(this._node("button", {
+    holder.append(this._node("button", {
       className: "quiet",
       text: words.add_question,
       onClick: () => {
@@ -810,9 +1055,154 @@ class IosShortcutsPanel extends HTMLElement {
         this._render();
       },
     }));
+    return holder;
+  }
+
+  _forgetChoices(draft) {
+    draft.entity = "";
+    draft.values = {};
+    draft.ask = {};
+    draft.prompts = {};
+  }
+
+  _advanced(draft) {
+    const words = this._words;
+    const holder = this._node("div");
+
+    const toggle = this._node("label", { className: "ask" });
+    const tick = this._node("input");
+    tick.type = "checkbox";
+    tick.checked = draft.advanced;
+    tick.addEventListener("change", () => {
+      draft.advanced = tick.checked;
+      this._render();
+    });
+    toggle.append(tick);
+    toggle.append(this._node("span", { text: words.advanced_on }));
+    holder.append(toggle);
+    if (!draft.advanced) return holder;
+
+    const built = this._compose(draft);
+    holder.append(this._field(
+      words.will_send, built.payload,
+      (value) => {
+        if (!draft.manual) {
+          // Take over what the choices produced, questions included.
+          // Without them the placeholders left behind would have
+          // nothing to match, and the server would turn it all down.
+          draft.questions = built.questions;
+          draft.manual = true;
+        }
+        draft.payload = value;
+      },
+      { multiline: true, hint: words.advanced_hint }));
+
+    if (draft.manual) {
+      holder.append(this._questionsEditor(draft));
+    } else if (built.questions.length) {
+      holder.append(this._node("div", {
+        className: "muted",
+        text: `${words.questions} · `
+          + built.questions.map((one) => one.prompt).join(" · "),
+      }));
+    }
+
+    holder.append(this._node("button", {
+      className: "quiet",
+      text: words.rebuild,
+      onClick: () => {
+        draft.manual = false;
+        draft.payload = "{}";
+        draft.questions = [];
+        this._render();
+      },
+    }));
+    return holder;
+  }
+
+  _editor() {
+    const words = this._words;
+    const draft = this._draft;
+    const card = this._node("div", { className: "card" });
+    card.append(this._node("h2", {
+      text: draft.id ? words.edit : words.new_shortcut,
+    }));
+
+    const flow = this._node("div", { className: "flow" });
+
+    // 1 — what it is called, which is what Siri listens for.
+    this._step(flow, 1, words.step_name, this._field(
+      "", draft.name, (value) => { draft.name = value; }));
+
+    // 2 — what it does, picked from what this server actually has,
+    //     rather than typed out and hoped for.
+    const services = this._hass?.services || {};
+    const what = this._node("div");
+    what.append(this._select(
+      words.pick_domain, draft.domain,
+      [{ value: "", label: words.choose }].concat(
+        Object.keys(services).sort().map((one) => ({
+          value: one, label: one,
+        }))),
+      (value) => {
+        draft.domain = value;
+        draft.service = "";
+        this._forgetChoices(draft);
+        this._render();
+      }));
+
+    if (services[draft.domain]) {
+      what.append(this._select(
+        words.pick_service, draft.service,
+        [{ value: "", label: words.choose }].concat(
+          Object.keys(services[draft.domain]).sort().map((one) => ({
+            value: one,
+            label: services[draft.domain][one]?.name || one,
+          }))),
+        (value) => {
+          draft.service = value;
+          this._forgetChoices(draft);
+          this._render();
+        }));
+
+      const targets = this._targetDomains(draft.domain, draft.service);
+      if (targets) {
+        what.append(this._select(
+          words.pick_entity, draft.entity,
+          [{ value: "", label: words.no_entity }].concat(
+            this._entitiesFor(targets)),
+          (value) => { draft.entity = value; this._render(); }));
+      }
+    }
+    this._step(flow, 2, words.step_action, what);
+
+    // 3 — the settings that action takes, each either fixed here or
+    //     handed over to Siri to ask about.
+    const settings = this._node("div");
+    const fields = this._fieldsOf(draft.domain, draft.service);
+    const keys = Object.keys(fields);
+    if (!draft.service) {
+      settings.append(this._node("p", {
+        className: "muted", text: words.choose,
+      }));
+    } else if (!keys.length) {
+      settings.append(this._node("p", {
+        className: "muted", text: words.no_fields,
+      }));
+    }
+    for (const key of keys) {
+      settings.append(this._settingRow(draft, key, fields[key]));
+    }
+    this._step(flow, 3, words.step_fields, settings);
+
+    // 4 — and the way out, for whatever the pickers cannot say.
+    this._step(flow, 4, words.step_advanced, this._advanced(draft));
+    card.append(flow);
+
+    const row = this._node("div", { className: "row" });
     row.append(this._node("button", {
-      text: words.create,
-      onClick: () => this._create(),
+      text: draft.id ? words.save : words.create,
+      onClick: () => this._save(),
     }));
     row.append(this._node("button", {
       className: "quiet",
@@ -823,12 +1213,42 @@ class IosShortcutsPanel extends HTMLElement {
     return card;
   }
 
-  async _create() {
+  _edit(item) {
+    // Reading a free-form payload back into pickers is guesswork, and
+    // guessing wrong would quietly rewrite somebody's shortcut. So one
+    // that already exists opens where it can be edited exactly.
+    const [domain = "", service = ""] = String(item.action || "").split(".");
+    this._draft = Object.assign(this._blankDraft(), {
+      id: item.id,
+      name: item.name || "",
+      domain,
+      service,
+      advanced: true,
+      manual: true,
+      payload: item.payload ?? "{}",
+      questions: (item.questions || []).map((one) => ({ ...one })),
+    });
+    this._render();
+  }
+
+  async _save() {
+    const draft = this._draft;
+    const built = this._compose(draft);
+    const body = {
+      name: draft.name,
+      action: built.action,
+      payload: built.payload,
+      questions: built.questions,
+    };
     try {
-      await this._hass.callApi(
-        "POST", "ios_shortcuts/definitions", this._draft);
+      if (draft.id) {
+        await this._hass.callApi(
+          "PUT", `ios_shortcuts/definitions/${encodeURIComponent(draft.id)}`,
+          body);
+      } else {
+        await this._hass.callApi("POST", "ios_shortcuts/definitions", body);
+      }
       this._draft = null;
-      this._error = "";
       await this._refresh();
     } catch (error) {
       this._error = this._message(error);
@@ -878,6 +1298,11 @@ class IosShortcutsPanel extends HTMLElement {
           onClick: () => this._showLink(holder, item.id),
         }));
       }
+      buttons.append(this._node("button", {
+        className: "quiet",
+        text: words.edit,
+        onClick: () => this._edit(item),
+      }));
       buttons.append(this._node("button", {
         className: "danger",
         text: words.remove,

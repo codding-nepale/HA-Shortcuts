@@ -137,34 +137,57 @@ that is the honest answer.
 
 ## Building a shortcut
 
-In the panel: **New shortcut**.
+In the panel: **New shortcut**. It is a run of four steps, one under
+the next, in a single column — the same on a phone as on a desktop,
+rather than a desktop layout squeezed onto a phone.
 
-| Field | What goes in it |
-| --- | --- |
-| Name | What you will say to Siri, and what the tile reads |
-| Action | A Home Assistant action, `domain.service` |
-| Action data | The JSON payload, with `{placeholder}` where an answer goes |
-| Questions | One per placeholder: what Siri asks, and whether the answer is a number or text |
+1. **What you say to Siri.** The name, which is also what the tile
+   reads.
+2. **What it does.** Two pickers filled from what this server actually
+   has: the kind of thing, then the action. Then *which one* — your
+   entities, by the names you gave them, narrowed to the ones that
+   action can be pointed at.
+3. **Settings.** Whatever that action takes, drawn from its own
+   description: a number box with its range, a yes/no, a list of
+   choices, an entity picker. Each one has **Ask each time** beside
+   it — tick it and the setting becomes a question Siri asks, with
+   wording you can change.
+4. **Advanced.** For everything the pickers cannot say.
 
-A worked example — lowering a blind by a chosen amount:
+Nothing above asks you to write JSON. A worked example — lowering a
+blind by a chosen amount: *Lower the blind* → `cover` →
+*Set position* → *Living room blind* → tick **Ask each time** on
+*Position*, and word the question *By how much?*. That is the whole
+thing.
 
-- **Name**: `Lower the blind`
-- **Action**: `cover.set_cover_position`
-- **Action data**:
-  ```json
-  {"entity_id": "cover.living_room", "position": {amount}}
-  ```
-- **Question**: placeholder `amount`, wording *By how much?*, type
-  *Number*
+### When you do want the JSON
+
+Step 4 shows exactly what will be sent, and lets you take it over:
+
+```json
+{
+  "entity_id": "cover.living_room",
+  "position": {amount}
+}
+```
+
+The moment you type in that box it is yours — the pickers stop
+rewriting it, and the questions become yours to edit too. *Rebuild it
+from the choices above* hands it back. Editing a shortcut that already
+exists opens there as well: reading a free-form payload back into
+pickers is guesswork, and guessing wrong would quietly rewrite your
+work.
+
+A placeholder goes in unquoted for a number and quoted for text, since
+the server substitutes it as it stands. The payload is checked before
+anything is built: it has to be valid JSON once the answers are
+substituted, and every `{placeholder}` has to have a question. A
+refusal you can read here beats a shortcut that fails silently on the
+phone.
 
 Press **Create**, then **Install on iPhone**. On the phone the link
 opens the Shortcuts app directly; on a computer you get a QR code to
 point the phone's camera at. The link is good for fifteen minutes.
-
-The payload is checked before anything is built: it has to be valid
-JSON once the answers are substituted, and every `{placeholder}` has to
-have a question. A refusal you can read here beats a shortcut that
-fails silently on the phone.
 
 ## From automations and scripts
 
