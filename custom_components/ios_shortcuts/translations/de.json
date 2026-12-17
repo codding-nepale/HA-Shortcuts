@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Zertifikatslink abrufen",
       "description": "Gibt einen Link zum Konfigurationsprofil zurück, das das Signaturzertifikat auf einem iPhone installiert.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Gerät",
+          "description": "Welches iPhone fragt. Leer lassen, wenn es nicht bekannt ist."
+        }
+      }
     }
   }
 }

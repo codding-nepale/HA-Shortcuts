@@ -39,9 +39,55 @@ MAX_PROMPT = 200
 MAX_PAYLOAD = 4000
 MAX_QUESTIONS = 10
 
+# Phones, not a fleet. The limit is there so that a loop somewhere
+# cannot quietly fill the storage file with them.
+MAX_DEVICES = 25
+MAX_AGENT = 200
+
+# How a device came to be trusted: the check answered, or someone
+# said so.
+BY_CHECK = "checked"
+BY_HAND = "confirmed"
+
 
 class InvalidDefinition(Exception):
     """The proposed recipe does not hold together."""
+
+
+@dataclass
+class Device:
+    """A phone this installation knows about.
+
+    Trust is held per device because that is how iOS holds it: a
+    certificate approved on one phone means nothing on the next one.
+    """
+
+    name: str
+    agent: str = ""
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    added: str = ""
+    profile_at: str = ""
+    trusted_at: str = ""
+    how: str = ""
+
+    @property
+    def trusted(self) -> bool:
+        return bool(self.trusted_at)
+
+    @staticmethod
+    def from_dict(raw: dict[str, Any]) -> "Device":
+        return Device(
+            name=_clean(raw.get("name"), MAX_NAME) or "iPhone",
+            agent=_clean(raw.get("agent"), MAX_AGENT),
+            id=str(raw.get("id") or uuid.uuid4().hex[:12])[:32],
+            added=str(raw.get("added", "")),
+            profile_at=str(raw.get("profile_at", "")),
+            trusted_at=str(raw.get("trusted_at", "")),
+            how=str(raw.get("how", "")),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass
@@ -173,6 +219,19 @@ class Definition:
             )
 
 
+def _clean(value: Any, limit: int) -> str:
+    """A short, printable, single-line version of whatever came in.
+
+    Device names and user agents are chosen elsewhere and shown in
+    the panel. The panel builds its DOM node by node, so none of this
+    can be read as markup — but control characters in a stored name
+    help nobody either.
+    """
+    text = "" if value is None else str(value)
+    text = "".join(c for c in text if c.isprintable())
+    return text.strip()[:limit]
+
+
 def _as_int(value: Any, fallback: int) -> int:
     try:
         return int(value)
@@ -191,6 +250,7 @@ class ShortcutStore:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, STORAGE_KEY)
         self._by_id: dict[str, Definition] = {}
+        self._devices: dict[str, Device] = {}
         self._certificate_installed = False
 
     async def load(self) -> None:
@@ -200,28 +260,132 @@ class ShortcutStore:
             for d in data.get("shortcuts", [])
             if isinstance(d, dict) and d.get("id")
         }
+        devices = [
+            Device.from_dict(d) for d in data.get("devices", [])
+            if isinstance(d, dict)
+        ][:MAX_DEVICES]
+        self._devices = {d.id: d for d in devices}
+        # Installations that predate the device list kept one flag for
+        # the whole house. It still counts, so that nobody is locked
+        # out by an upgrade.
         self._certificate_installed = bool(data.get("certificate_installed"))
 
     async def _save(self) -> None:
         await self._store.async_save({
             "shortcuts": [d.to_dict() for d in self._by_id.values()],
+            "devices": [d.to_dict() for d in self._devices.values()],
             "certificate_installed": self._certificate_installed,
         })
 
+    # --- devices ---------------------------------------------------------
+
+    def devices(self) -> list[Device]:
+        return sorted(
+            self._devices.values(),
+            key=lambda d: (not d.trusted, d.name.lower()),
+        )
+
+    def device(self, ident: str) -> Device | None:
+        return self._devices.get(ident)
+
+    async def remember_device(self, name: str, agent: str = "") -> Device:
+        """Record a phone, or recognise one already known.
+
+        Recognising it goes by name *and* by the browser it announced,
+        and never lands on a phone that already trusts the root. Two
+        iPhones announce themselves identically, and letting the
+        second adopt the first one's record would hand it a trust it
+        has not earned — the panel would unlock, and every shortcut it
+        then offered would be refused on import. Where that could
+        happen a fresh record is made, and the name counted up so the
+        two can be told apart.
+        """
+        name = _clean(name, MAX_NAME) or "iPhone"
+        agent = _clean(agent, MAX_AGENT)
+        for existing in self._devices.values():
+            if (existing.name.lower() == name.lower()
+                    and existing.agent == agent
+                    and not existing.trusted):
+                return existing
+        if len(self._devices) >= MAX_DEVICES:
+            raise InvalidDefinition(
+                f"This installation already knows {MAX_DEVICES} devices.")
+
+        taken = {d.name.lower() for d in self._devices.values()}
+        if name.lower() in taken:
+            for counter in range(2, MAX_DEVICES + 2):
+                if f"{name} {counter}".lower() not in taken:
+                    name = f"{name} {counter}"
+                    break
+
+        device = Device(name=name, agent=agent, added=_now())
+        self._devices[device.id] = device
+        await self._save()
+        return device
+
+    async def forget_device(self, ident: str) -> bool:
+        if self._devices.pop(ident, None) is None:
+            return False
+        await self._save()
+        return True
+
+    async def mark_profile_sent(self, ident: str) -> None:
+        device = self._devices.get(ident)
+        if device is None:
+            return
+        device.profile_at = _now()
+        await self._save()
+
+    async def set_device_trusted(self, ident: str, trusted: bool,
+                                 how: str = BY_HAND) -> Device | None:
+        """Record that a phone does — or no longer does — trust the root.
+
+        Reversible on purpose: a phone that was reset has lost the
+        certificate, and saying so has to be possible.
+        """
+        device = self._devices.get(ident)
+        if device is None:
+            return None
+        if trusted == device.trusted and (not trusted or device.how == how):
+            return device
+        device.trusted_at = _now() if trusted else ""
+        device.how = how if trusted else ""
+        await self._save()
+        return device
+
+    # --- the lock --------------------------------------------------------
+
     @property
     def certificate_installed(self) -> bool:
-        """Whether someone has confirmed trusting the root on a phone.
+        """Whether any phone here is known to trust the signing root.
 
-        Only the person holding the phone can know this: iOS gives no
-        way to ask. So it is a confirmation, not a measurement.
+        Either the trust check answered on one of them — which only a
+        phone that installed and trusted the root can do — or someone
+        said so by hand, because off the home network that check
+        cannot be run at all.
         """
-        return self._certificate_installed
+        return self._certificate_installed or any(
+            d.trusted for d in self._devices.values())
 
     async def set_certificate_installed(self, installed: bool) -> None:
-        if self._certificate_installed == installed:
-            return
-        self._certificate_installed = installed
-        await self._save()
+        """The old whole-house answer, kept for callers that have no device.
+
+        Clearing it clears the devices too: saying "no phone here
+        trusts this" and leaving three marked as trusting it would be
+        a contradiction the panel then has to display.
+        """
+        changed = False
+        if self._certificate_installed != installed:
+            self._certificate_installed = installed
+            changed = True
+        if not installed:
+            for device in self._devices.values():
+                if device.trusted:
+                    device.trusted_at = ""
+                    device.how = ""
+                    changed = True
+        if changed:
+            await self._save()
 
     def all(self) -> list[Definition]:
         return sorted(self._by_id.values(), key=lambda d: d.name.lower())

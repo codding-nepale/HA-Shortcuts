@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Pobierz link do certyfikatu",
       "description": "Zwraca link do profilu konfiguracji, który instaluje certyfikat podpisujący na iPhonie.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Urządzenie",
+          "description": "Który iPhone pyta. Zostaw puste, jeśli nie wiesz."
+        }
+      }
     }
   }
 }

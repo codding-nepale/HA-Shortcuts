@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Získať odkaz na certifikát",
       "description": "Vráti odkaz na konfiguračný profil, ktorý nainštaluje podpisový certifikát do iPhonu.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Zariadenie",
+          "description": "Ktorý iPhone sa pýta. Nechajte prázdne, ak to neviete."
+        }
+      }
     }
   }
 }

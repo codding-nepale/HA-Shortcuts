@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Hämta certifikatlänken",
       "description": "Returnerar en länk till konfigurationsprofilen som installerar signeringscertifikatet på en iPhone.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Enhet",
+          "description": "Vilken iPhone som frågar. Lämna tomt om du inte vet."
+        }
+      }
     }
   }
 }

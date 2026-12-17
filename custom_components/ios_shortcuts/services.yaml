@@ -7,4 +7,9 @@ link:
         text:
 
 certificate_link:
-  fields: {}
+  fields:
+    device:
+      required: false
+      example: 4f2c9a1be730
+      selector:
+        text:

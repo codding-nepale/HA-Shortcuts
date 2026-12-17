@@ -18,6 +18,19 @@ URL_STATUS = f"{URL_API}/status"
 # offers the way back to the app, because iOS installs a profile from
 # Safari and nowhere else.
 URL_INSTALL = f"{URL_API}/install"
+URL_DEVICES = f"{URL_API}/devices"
+
+# The trust check. A phone that completes a TLS handshake with a
+# certificate issued by this installation's own root has installed
+# that root and switched trust on: nothing else explains it, and iOS
+# offers no way to ask the question directly.
+#
+# The name is published over mDNS, so a phone on the same network
+# resolves it without anyone configuring an address. Off the network
+# the check does not answer, and the panel falls back to asking.
+CHECK_HOST = "ios-shortcuts.local"
+CHECK_PORT = 8129
+CHECK_PATH = "/trust"
 
 # How long a download link stays valid. The path goes through the
 # Shortcuts app — open, confirm, add — and five minutes was not enough.

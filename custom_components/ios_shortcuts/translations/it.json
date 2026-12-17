@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Ottieni il link del certificato",
       "description": "Restituisce un link al profilo di configurazione che installa il certificato di firma su un iPhone.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "Quale iPhone lo chiede. Lascia vuoto se non lo sai."
+        }
+      }
     }
   }
 }

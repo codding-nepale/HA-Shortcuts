@@ -91,16 +91,49 @@ on purpose: every button it could offer would fail.
 3. **Settings → Profile Downloaded**, near the top → **Install**.
 4. **Settings → General → About → Certificate Trust Settings** → switch
    it on.
-5. Press **Back to Home Assistant** on the page, then **I installed and
-   trusted it** in the panel.
+5. Press **Back to Home Assistant** on the page. The panel notices by
+   itself and unlocks — see below.
 
 Steps 3 and 4 are Apple's, not ours, and cannot be automated by
 anybody: iOS deliberately requires a human to grant full trust to a
 root certificate that did not come from a device management server. One
-tap on our side, two on theirs, once per phone.
+tap on our side, two on theirs, once per phone. Nothing else is asked
+of you.
 
-That answer is kept on the server. If you reset the phone, press *Mark
-as not installed* and the panel locks again.
+### How it knows
+
+iOS tells nobody which certificates a phone trusts, so the panel asks
+the one question that answers itself. Home Assistant runs a small HTTPS
+listener on port **8129**, presenting a certificate issued by the very
+root your phone was asked to trust, under the name
+`ios-shortcuts.local` published over mDNS. The panel fetches one word
+from it. A phone that completes that handshake has installed the root
+and switched trust on; a phone that has not, cannot — there is nothing
+to interpret and nobody to ask.
+
+It only works on the house network, where the name resolves. From
+outside, nothing answers and the panel falls back to asking you: **I
+installed and trusted it**.
+
+> **Upgrading from 0.1.x with a certificate already trusted?** That
+> installation has no check certificate, and minting one means minting
+> a new root — which would silently kill the profile already on your
+> phone. So it is not done behind your back: the panel keeps working
+> exactly as before, by your word, and the automatic check stays off.
+> To switch over, press *Mark as not installed*, restart Home
+> Assistant, and install the new profile. Nothing forces you to.
+
+### Devices
+
+Trust belongs to the phone — a certificate approved on one iPhone means
+nothing on the next — so the panel keeps one row per phone, saying
+which is trusted, how that was established, and when. A phone that
+opens the panel records itself; **Add a device** gives you the same
+install link with a QR code, to carry across to another one.
+
+*Forget* drops a row. *Mark as not installed* on the green banner
+clears the lot and locks the panel again — for a phone that was reset,
+that is the honest answer.
 
 ## Building a shortcut
 
@@ -166,8 +199,12 @@ except where noted.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `status` | Certificate state, identity state, which signer binary runs here |
-| `POST` | `status` | Records whether the certificate is trusted |
+| `GET` | `status` | Certificate state, identity state, the known devices, which signer binary runs here |
+| `POST` | `status` | Records whether the certificate is trusted, for the whole house |
+| `GET` | `devices` | The phones this installation knows |
+| `POST` | `devices` | Records one |
+| `PUT` | `devices/{id}` | Sets whether that phone trusts the root |
+| `DELETE` | `devices/{id}` | Forgets it |
 | `GET` | `definitions` | The stored recipes |
 | `POST` | `definitions` | Creates one |
 | `PUT` | `definitions/{id}` | Replaces one |

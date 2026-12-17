@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "获取证书链接",
       "description": "返回配置描述文件的链接，用于在 iPhone 上安装签名证书。",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "设备",
+          "description": "哪台 iPhone 在请求。不清楚就留空。"
+        }
+      }
     }
   }
 }

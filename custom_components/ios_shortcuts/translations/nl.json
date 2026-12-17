@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Certificaatlink ophalen",
       "description": "Geeft een link naar het configuratieprofiel dat het ondertekeningscertificaat op een iPhone installeert.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Apparaat",
+          "description": "Welke iPhone het vraagt. Laat leeg als je het niet weet."
+        }
+      }
     }
   }
 }

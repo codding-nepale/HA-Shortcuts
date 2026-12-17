@@ -50,6 +50,26 @@ const LINK_FRESH_MS = 10 * 60 * 1000;
 // staring at an unchanged screen is not left there for long.
 const FALLBACK_DELAY_MS = 1800;
 
+// Where this browser keeps the identifier of its own record. The
+// server mints it; this only holds on to it, so that the second visit
+// is recognised as the same phone rather than counted as a new one.
+const DEVICE_KEY = "ios_shortcuts_device";
+
+// The trust check answers in milliseconds on the house network, and
+// never at all from outside it. Four seconds is generous for the
+// first case and brief enough not to feel like a hang in the second.
+const CHECK_TIMEOUT_MS = 4000;
+
+// And it is asked once a minute at most. The answer changes when
+// somebody installs a profile, which is not something that happens
+// twice a second.
+const CHECK_AGAIN_MS = 60 * 1000;
+
+// How the trust check reports itself when it was the one that
+// answered. The server knows the same word.
+const CHECKED = "checked";
+const CONFIRMED = "confirmed";
+
 // x-safari-https: is how a page leaves someone else's web view for
 // Safari itself. Anything that is not an ordinary web address is left
 // alone rather than mangled.
@@ -57,6 +77,26 @@ function throughSafari(url) {
   return url
     .replace(/^https:\/\//i, "x-safari-https://")
     .replace(/^http:\/\//i, "x-safari-http://");
+}
+
+// What the server sends is the moment trust was recorded, and nothing
+// else: whether a phone is trusted is read off that. Working it out
+// here rather than storing the conclusion keeps a value that could go
+// stale out of the file on disk.
+function isTrusted(device) {
+  return Boolean(device && device.trusted_at);
+}
+
+// What this phone is called, for want of anything better: iOS tells a
+// web page the model and nothing else. Two phones of the same model
+// arrive here with the same name, which the server counts up rather
+// than merging.
+function deviceName() {
+  const model = /iPad|iPhone|iPod/.exec(navigator.userAgent);
+  if (model) return model[0];
+  return navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1
+    ? "iPad"
+    : "This browser";
 }
 
 const STYLE = `
@@ -124,6 +164,13 @@ class IosShortcutsPanel extends HTMLElement {
     // Links already fetched, by shortcut identifier (or CERTIFICATE),
     // each with the moment it arrived.
     this._links = new Map();
+    // Which of the recorded phones this one is, when it is one at all.
+    this._deviceId = null;
+    this._noAdopt = false;
+    this._checkedAt = 0;
+    this._checking = false;
+    // "", "trusted" or "silent" — what the last knock came back with.
+    this._checkResult = "";
   }
 
   set hass(hass) {
@@ -134,17 +181,30 @@ class IosShortcutsPanel extends HTMLElement {
   }
 
   async _refresh() {
+    this._error = "";
     try {
       this._status = await this._hass.callApi("GET", "ios_shortcuts/status");
       const list = await this._hass.callApi(
         "GET", "ios_shortcuts/definitions");
       this._items = list.shortcuts || [];
-      this._error = "";
     } catch (error) {
       this._error = this._message(error);
     }
+    await this._adopt();
     this._loaded = true;
     this._render();
+    // Asking the phone costs a round trip and a timeout. The panel is
+    // not held back for it; it draws itself again once it knows.
+    this._autoCheck();
+  }
+
+  async _try(work) {
+    try {
+      await work();
+    } catch (error) {
+      this._error = this._message(error);
+      this._render();
+    }
   }
 
   _message(error) {
@@ -181,12 +241,264 @@ class IosShortcutsPanel extends HTMLElement {
     return wrapper;
   }
 
+  // --- the phones -------------------------------------------------------
+
+  /** The identifier this browser is holding: "" when it holds none,
+   *  and null when it cannot hold one at all. Private browsing
+   *  refuses storage, and a phone unable to remember its own record
+   *  would make a new one on every visit until the list was full — so
+   *  there, nothing is recorded automatically. */
+  _remembered() {
+    try {
+      return window.localStorage.getItem(DEVICE_KEY) || "";
+    } catch {
+      return null;
+    }
+  }
+
+  _remember(ident) {
+    try {
+      if (ident) window.localStorage.setItem(DEVICE_KEY, ident);
+      else window.localStorage.removeItem(DEVICE_KEY);
+    } catch {
+      // Storage was refused. The record still exists on the server;
+      // this phone simply will not recognise itself next time.
+    }
+  }
+
+  /** Give this phone a record of its own, and tell the panel which
+   *  one it is.
+   *
+   *  Phones only. Nothing else can hold a configuration profile, so
+   *  recording a desktop browser would fill the list with rows that
+   *  could never become trusted. */
+  async _adopt() {
+    if (!ON_APPLE_MOBILE || this._noAdopt || !this._status) return;
+
+    const known = this._status.devices || [];
+    const remembered = this._remembered();
+    if (remembered && known.some((device) => device.id === remembered)) {
+      this._deviceId = remembered;
+      return;
+    }
+    if (remembered === null) return;
+
+    try {
+      const device = await this._hass.callApi(
+        "POST", "ios_shortcuts/devices", { name: deviceName() });
+      this._deviceId = device.id;
+      this._remember(device.id);
+      this._status.devices = [...known, device];
+    } catch (error) {
+      // Not fatal: everything else on this page works without it, and
+      // the certificate can still be confirmed by hand.
+      this._error = this._message(error);
+    }
+  }
+
+  _device() {
+    return (this._status?.devices || []).find(
+      (device) => device.id === this._deviceId) || null;
+  }
+
+  /** Ask this phone the one question that answers itself.
+   *
+   *  The server keeps a small HTTPS listener whose certificate was
+   *  issued by the very root the phone is being asked to trust. A
+   *  phone that completes the handshake has installed that root and
+   *  switched trust on; a phone that has not, cannot. There is
+   *  nothing left to interpret and nobody to ask.
+   *
+   *  It only works on the house network, where the name resolves. A
+   *  silence means "not proven", never "not trusted". */
+  async _autoCheck(force = false) {
+    const check = this._status?.check;
+    const device = this._device();
+    if (!check || !device) return;
+    if (isTrusted(device) && !force) return;
+    if (!force && Date.now() - this._checkedAt < CHECK_AGAIN_MS) return;
+
+    this._checkedAt = Date.now();
+    this._checking = true;
+    this._render();
+
+    const trusted = await this._knock(check);
+    this._checking = false;
+    this._checkResult = trusted ? "trusted" : "silent";
+
+    if (trusted && !isTrusted(device)) {
+      // _refresh draws the panel again, with the lock gone.
+      await this._try(() => this._setDeviceTrusted(device.id, true, CHECKED));
+      return;
+    }
+    this._render();
+  }
+
+  async _knock(check) {
+    const url = `https://${check.host}:${check.port}${check.path}`;
+    const stop = new AbortController();
+    const timer = window.setTimeout(() => stop.abort(), CHECK_TIMEOUT_MS);
+    try {
+      const answer = await fetch(url, {
+        signal: stop.signal, cache: "no-store", credentials: "omit",
+      });
+      const body = await answer.json();
+      return body?.trusted === true;
+    } catch {
+      // A refused handshake, a name that does not resolve, a phone
+      // somewhere else entirely: one answer covers all three, and it
+      // is "not proven".
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  async _setDeviceTrusted(ident, trusted, how) {
+    await this._hass.callApi(
+      "PUT", `ios_shortcuts/devices/${encodeURIComponent(ident)}`,
+      { trusted, how });
+    await this._refresh();
+  }
+
+  _forget(device) {
+    return this._try(async () => {
+      await this._hass.callApi(
+        "DELETE", `ios_shortcuts/devices/${encodeURIComponent(device.id)}`);
+      if (device.id === this._deviceId) {
+        // Without this the next refresh records it again and the
+        // button looks like it did nothing at all.
+        this._deviceId = null;
+        this._noAdopt = true;
+        this._remember("");
+      }
+      await this._refresh();
+    });
+  }
+
+  _when(iso) {
+    const moment = new Date(iso);
+    if (Number.isNaN(moment.getTime())) return iso;
+    try {
+      return moment.toLocaleString(this._hass?.language || undefined, {
+        dateStyle: "medium", timeStyle: "short",
+      });
+    } catch {
+      return moment.toLocaleString();
+    }
+  }
+
+  _deviceRow(device) {
+    const words = this._words;
+    const row = this._node("div", { className: "item" });
+    const head = this._node("div", { className: "between" });
+
+    const left = this._node("div");
+    left.append(this._node("div", {
+      text: device.id === this._deviceId
+        ? `${device.name} (${words.this_device})`
+        : device.name,
+    }));
+
+    const trusted = isTrusted(device);
+    const marks = [];
+    if (trusted) {
+      marks.push(device.how === CHECKED ? words.by_check : words.by_hand);
+      marks.push(this._when(device.trusted_at));
+    } else if (device.profile_at) {
+      marks.push(`${words.profile_sent} ${this._when(device.profile_at)}`);
+    }
+    left.append(this._node("div", {
+      className: "muted",
+      text: [trusted ? words.device_trusted : words.device_waiting]
+        .concat(marks).join(" · "),
+    }));
+    head.append(left);
+
+    const buttons = this._node("div", { className: "row" });
+    buttons.append(this._node("button", {
+      className: "quiet",
+      text: trusted ? words.untrust : words.confirm_installed,
+      onClick: () => this._try(
+        () => this._setDeviceTrusted(device.id, !trusted, CONFIRMED)),
+    }));
+    buttons.append(this._node("button", {
+      className: "danger",
+      text: words.forget_device,
+      onClick: () => this._forget(device),
+    }));
+    head.append(buttons);
+
+    row.append(head);
+    return row;
+  }
+
+  /** The way onto a second phone: the same install link, laid out to
+   *  be carried across the room rather than tapped here. */
+  _invite(holder) {
+    return this._try(async () => {
+      this._renderLink(
+        holder, await this._signedLink(null), this._words.scan_to_install);
+    });
+  }
+
+  _devicesCard() {
+    const words = this._words;
+    const card = this._node("div", { className: "card" });
+    card.append(this._node("h2", { text: words.devices_title }));
+    card.append(this._node("p", {
+      className: "muted", text: words.devices_body,
+    }));
+
+    const devices = this._status?.devices || [];
+    if (!devices.length) {
+      card.append(this._node("p", {
+        className: "muted", text: words.devices_empty,
+      }));
+    }
+    for (const device of devices) card.append(this._deviceRow(device));
+
+    if (this._checking) {
+      card.append(this._node("p", {
+        className: "muted", text: words.checking,
+      }));
+    } else if (this._checkResult === "trusted") {
+      card.append(this._node("p", {
+        className: "muted", text: words.check_passed,
+      }));
+    } else if (this._checkResult === "silent") {
+      card.append(this._node("p", {
+        className: "muted", text: words.check_silent,
+      }));
+    }
+
+    const holder = this._node("div");
+    const row = this._node("div", { className: "row" });
+    row.append(this._node("button", {
+      className: "quiet",
+      text: words.add_device,
+      onClick: () => this._invite(holder),
+    }));
+    if (this._status?.check && this._deviceId) {
+      row.append(this._node("button", {
+        className: "quiet",
+        text: words.check_again,
+        onClick: () => this._autoCheck(true),
+      }));
+    }
+    card.append(row);
+    card.append(holder);
+    return card;
+  }
+
   // --- the certificate gate --------------------------------------------
 
-  _certificateCard() {
+  _certificateCard({ here = false } = {}) {
     const words = this._words;
     const card = this._node("div", { className: "card locked" });
-    card.append(this._node("h2", { text: words.locked_title }));
+    card.append(this._node("h2", {
+      text: here ? words.not_trusted_here : words.locked_title,
+    }));
     card.append(this._node("p", { text: words.locked_body }));
     card.append(this._node("p", {
       className: "muted", text: words.trust_steps,
@@ -214,12 +526,13 @@ class IosShortcutsPanel extends HTMLElement {
       }));
     }
 
-    // Confirming is the only way to know: iOS tells nobody what it
-    // trusts, so the user's word is the measurement.
+    // The check settles it by itself on the house network. Away from
+    // home the name does not resolve, nothing answers, and the user's
+    // word is the only measurement there is.
     row.append(this._node("button", {
       className: "quiet",
       text: words.confirm_installed,
-      onClick: () => this._setCertificate(true),
+      onClick: () => this._confirmHere(),
     }));
 
     card.append(row);
@@ -286,10 +599,13 @@ class IosShortcutsPanel extends HTMLElement {
     return code;
   }
 
-  async _signedLink(shortcutId) {
+  async _signedLink(shortcutId, device = null) {
     const [service, data] = shortcutId
       ? ["link", { shortcut: shortcutId }]
-      : ["certificate_link", {}];
+      // The device rides inside the signature, so the server can note
+      // which phone was handed the profile without trusting anything
+      // the phone says about itself.
+      : ["certificate_link", device ? { device } : {}];
     const result = await this._hass.callService(
       "ios_shortcuts", service, data, undefined, false, true);
     const link = result?.response?.link;
@@ -305,7 +621,9 @@ class IosShortcutsPanel extends HTMLElement {
   }
 
   async _fetchLink(key) {
-    const url = await this._signedLink(key === CERTIFICATE ? null : key);
+    const url = key === CERTIFICATE
+      ? await this._signedLink(null, this._deviceId)
+      : await this._signedLink(key);
     this._links.set(key, { url, at: Date.now() });
     return url;
   }
@@ -396,6 +714,20 @@ class IosShortcutsPanel extends HTMLElement {
     // the app acts on at all.
     window.open(url, NEW_WINDOW, "noopener");
     this._trail(holder, url, note);
+  }
+
+  /** The user's word, recorded against this phone where there is one
+   *  to record it against, and against the house otherwise — a
+   *  desktop browser has no record, and someone setting this up from
+   *  a laptop still has to be able to say that the iPhone is ready. */
+  _confirmHere() {
+    return this._try(async () => {
+      if (this._deviceId) {
+        await this._setDeviceTrusted(this._deviceId, true, CONFIRMED);
+        return;
+      }
+      await this._setCertificate(true);
+    });
   }
 
   async _setCertificate(installed) {
@@ -598,8 +930,10 @@ class IosShortcutsPanel extends HTMLElement {
 
     if (!this._status?.certificate_installed) {
       root.append(this._certificateCard());
-      // Locked means locked: the list is not shown, so nothing invites
-      // a click that could only fail.
+      // Which phone is waiting for what — the one thing still worth
+      // showing. Locked means locked for the rest: the list is not
+      // drawn, so nothing invites a click that could only fail.
+      root.append(this._devicesCard());
       return;
     }
 
@@ -613,6 +947,15 @@ class IosShortcutsPanel extends HTMLElement {
     }));
     banner.append(line);
     root.append(banner);
+
+    // Another phone trusts the root, so the panel is open — but a
+    // shortcut installed on *this* one would still be refused, and
+    // being told beforehand beats finding out at the import screen.
+    if (this._deviceId && !isTrusted(this._device())) {
+      root.append(this._certificateCard({ here: true }));
+    }
+
+    root.append(this._devicesCard());
 
     if (this._draft) {
       root.append(this._editor());

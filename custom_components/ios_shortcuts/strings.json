@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Get the certificate link",
       "description": "Returns a link to the configuration profile that installs the signing certificate on an iPhone.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Device",
+          "description": "Which iPhone is asking. Leave it empty if you do not know."
+        }
+      }
     }
   }
 }

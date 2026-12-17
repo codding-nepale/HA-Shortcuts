@@ -25,7 +25,12 @@
     "certificate_link": {
       "name": "Obter a ligação do certificado",
       "description": "Devolve uma ligação para o perfil de configuração que instala o certificado de assinatura num iPhone.",
-      "fields": {}
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "Qual iPhone está a pedir. Deixe vazio se não souber."
+        }
+      }
     }
   }
 }

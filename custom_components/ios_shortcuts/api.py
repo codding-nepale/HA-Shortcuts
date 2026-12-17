@@ -16,6 +16,7 @@ one through would only waste the user's time.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -36,11 +37,16 @@ except ImportError:  # pragma: no cover - older Home Assistant
 
 from . import builder, page, profile, signing
 from .const import (
-    DOMAIN, PROFILE_LINK_LIFETIME, URL_API, URL_FILE, URL_INSTALL,
-    URL_PROFILE, URL_STATUS,
+    CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, PROFILE_LINK_LIFETIME,
+    URL_API, URL_DEVICES, URL_FILE, URL_INSTALL, URL_PROFILE, URL_STATUS,
 )
 from .identity import Identity
-from .store import Definition, InvalidDefinition, ShortcutStore
+from .store import (
+    BY_CHECK, BY_HAND, Definition, InvalidDefinition, ShortcutStore,
+)
+
+# A device identifier, as this integration mints them.
+DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -163,6 +169,15 @@ class StatusView(HomeAssistantView):
             "signer_error": signer_error,
             "profile_url": URL_PROFILE,
             "shortcuts": len(store.all()),
+            "devices": [d.to_dict() for d in store.devices()],
+            # Where the panel should knock to find out whether this
+            # phone trusts the root. Absent when this installation
+            # predates the check and cannot mint its certificate.
+            "check": {
+                "host": CHECK_HOST,
+                "port": CHECK_PORT,
+                "path": CHECK_PATH,
+            } if identity.can_check() else None,
         })
 
     async def post(self, request: web.Request) -> web.Response:
@@ -181,6 +196,64 @@ class StatusView(HomeAssistantView):
         installed = bool(body.get("certificate_installed"))
         await _store(request).set_certificate_installed(installed)
         return self.json({"certificate_installed": installed})
+
+
+class DeviceListView(HomeAssistantView):
+    """The phones: list them, or record one."""
+
+    url = URL_DEVICES
+    name = f"api:{DOMAIN}:devices"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        return self.json(
+            {"devices": [d.to_dict() for d in _store(request).devices()]})
+
+    async def post(self, request: web.Request) -> web.Response:
+        """Record the phone the panel is open on.
+
+        Trust belongs to a device, so a device has to exist before
+        there is anywhere to put it.
+        """
+        _require_admin(request)
+        try:
+            body = _json_body(await request.json())
+            device = await _store(request).remember_device(
+                str(body.get("name", "")),
+                request.headers.get("User-Agent", ""),
+            )
+        except (ValueError, InvalidDefinition) as error:
+            return self.json({"error": str(error)}, status_code=400)
+        return self.json(device.to_dict(), status_code=201)
+
+
+class DeviceItemView(HomeAssistantView):
+    """One phone: its trust, or its removal."""
+
+    url = f"{URL_DEVICES}/{{ident}}"
+    name = f"api:{DOMAIN}:device"
+
+    async def put(self, request: web.Request, ident: str) -> web.Response:
+        _require_admin(request)
+        try:
+            body = _json_body(await request.json())
+        except ValueError as error:
+            return self.json({"error": str(error)}, status_code=400)
+
+        trusted = bool(body.get("trusted"))
+        # The caller says how it knows; only the two answers this
+        # integration recognises are kept.
+        how = BY_CHECK if body.get("how") == BY_CHECK else BY_HAND
+        device = await _store(request).set_device_trusted(ident, trusted, how)
+        if device is None:
+            return self.json({"error": "Unknown device."}, status_code=404)
+        return self.json(device.to_dict())
+
+    async def delete(self, request: web.Request, ident: str) -> web.Response:
+        _require_admin(request)
+        if not await _store(request).forget_device(ident):
+            return self.json({"error": "Unknown device."}, status_code=404)
+        return self.json({"removed": ident})
 
 
 class ListView(HomeAssistantView):
@@ -341,6 +414,13 @@ class InstallView(HomeAssistantView):
             return web.Response(
                 status=503, text="The signing identity is not ready yet.")
 
+        # Which phone this is, when the panel said so when asking for
+        # the link. It is only a note of what was handed over; trust
+        # is established elsewhere, by the check.
+        device_id = request.query.get("device", "")
+        if DEVICE_PATTERN.match(device_id):
+            await _store(request).mark_profile_sent(device_id)
+
         try:
             profile_url = async_sign_path(
                 hass, URL_PROFILE,
@@ -396,6 +476,7 @@ class PreviewView(HomeAssistantView):
 
 
 def register(hass: HomeAssistant) -> None:
-    for view in (StatusView(), ListView(), ItemView(), FileView(),
-                 ProfileView(), InstallView(), PreviewView()):
+    for view in (StatusView(), DeviceListView(), DeviceItemView(),
+                 ListView(), ItemView(), FileView(), ProfileView(),
+                 InstallView(), PreviewView()):
         hass.http.register_view(view)

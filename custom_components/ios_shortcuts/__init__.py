@@ -12,6 +12,7 @@ certificate does, and a certificate is public by nature.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -35,7 +36,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from . import api, identity as identity_module
+from . import api, identity as identity_module, prover
 from .const import (
     DOMAIN, IDENTITY_DIR, LINK_LIFETIME, PANEL, PANEL_DIR, URL_FILE,
     URL_INSTALL,
@@ -52,7 +53,13 @@ LINK_SCHEMA = validation.Schema({
 })
 
 SERVICE_CERTIFICATE_LINK = "certificate_link"
-CERTIFICATE_LINK_SCHEMA = validation.Schema({})
+CERTIFICATE_LINK_SCHEMA = validation.Schema({
+    # Which phone is asking, when the panel knows. It only decides
+    # whose record gets the note that the profile went out.
+    validation.Optional("device"): str,
+})
+
+DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -135,8 +142,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if DOMAIN not in hass.data:
             raise ServiceValidationError(
                 "The iOS Shortcuts integration is not loaded.")
+
+        path = URL_INSTALL
+        device = call.data.get("device")
+        if device:
+            if not DEVICE_PATTERN.match(device):
+                raise ServiceValidationError(
+                    f"'{device}' is not a device id.")
+            # Carried through the signature, so it cannot be swapped
+            # for another phone's id on the way.
+            path = f"{URL_INSTALL}?device={device}"
+
         return {
-            "link": await _signed(URL_INSTALL, call),
+            "link": await _signed(path, call),
             "valid_seconds": LINK_LIFETIME,
         }
 
@@ -154,14 +172,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = ShortcutStore(hass)
     await store.load()
 
-    # Minting a key and two certificates blocks for a moment; the event
-    # loop should not be the one waiting.
+    # Minting a key and three certificates blocks for a moment; the
+    # event loop should not be the one waiting.
+    #
+    # An identity minted before the trust check existed has no
+    # certificate to present, and the only way to add one is to mint
+    # the lot again — which quietly revokes the profile already sitting
+    # on somebody's phone. So that is offered only while no phone has
+    # accepted anything yet, where starting over costs nobody a thing.
     directory = Path(hass.config.path(IDENTITY_DIR))
     identity = await hass.async_add_executor_job(
-        identity_module.create, directory)
+        identity_module.create, directory, not store.certificate_installed)
 
     hass.data.setdefault(DOMAIN, {}).update(
         {"store": store, "identity": identity})
+
+    # The check answers on the house network only, and losing it costs
+    # a convenience rather than a feature: the panel keeps its button.
+    hass.data[DOMAIN]["prover"] = await prover.start(hass, identity)
 
     api.register(hass)
 
@@ -195,6 +223,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.get(DOMAIN, {})
     data.pop("store", None)
     data.pop("identity", None)
+    running = data.pop("prover", None)
+    if running is not None:
+        # The port and the mDNS name both have to go, or a reload
+        # finds them taken and the check never comes back.
+        await running.stop()
     # The HTTP views stay registered: Home Assistant has no way to
     # remove one, and registering them again on reload is harmless.
     return True
