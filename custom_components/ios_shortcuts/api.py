@@ -16,11 +16,13 @@ one through would only waste the user's time.
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 
 from aiohttp import web
 
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import Unauthorized
 
@@ -32,8 +34,11 @@ try:
 except ImportError:  # pragma: no cover - older Home Assistant
     KEY_HASS = "hass"
 
-from . import builder, profile, signing
-from .const import DOMAIN, URL_API, URL_FILE, URL_PROFILE, URL_STATUS
+from . import builder, page, profile, signing
+from .const import (
+    DOMAIN, PROFILE_LINK_LIFETIME, URL_API, URL_FILE, URL_INSTALL,
+    URL_PROFILE, URL_STATUS,
+)
 from .identity import Identity
 from .store import Definition, InvalidDefinition, ShortcutStore
 
@@ -78,6 +83,21 @@ def _require_admin(request: web.Request) -> None:
     user = request.get("hass_user")
     if user is None or not user.is_admin:
         raise Unauthorized()
+
+
+def _refresh_token_id(request: web.Request) -> str | None:
+    """The token this request arrived with, when it can be read here.
+
+    A link signed against a token dies when that token is revoked,
+    which is the right way round — and it has to be *this* token, not
+    merely one of the same user's: handing the new link a longer-lived
+    sibling would outlive the revocation that should have ended it.
+
+    Returning None is safe. Home Assistant then reads the token off the
+    request it is already handling, which is the same one.
+    """
+    token_id = request.get("hass_refresh_token_id")
+    return token_id if isinstance(token_id, str) else None
 
 
 def _json_body(raw: Any) -> dict[str, Any]:
@@ -296,6 +316,64 @@ class ProfileView(HomeAssistantView):
         )
 
 
+class InstallView(HomeAssistantView):
+    """The page Safari lands on, which fetches the profile itself.
+
+    It exists because of one Apple rule: iOS installs a configuration
+    profile from Safari and nowhere else — not from an app's web view,
+    not from an in-app browser. The panel runs inside the app, so it
+    sends the phone out here rather than fetching anything itself, and
+    this page starts the download, says what the two remaining taps
+    are, and offers the way back.
+
+    The profile link is minted here, now, against the token this
+    request arrived with: the page is reached from a signed link, and
+    hands on another one rather than exposing anything unsigned.
+    """
+
+    url = URL_INSTALL
+    name = f"api:{DOMAIN}:install"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        if not _identity(request).exists():
+            return web.Response(
+                status=503, text="The signing identity is not ready yet.")
+
+        try:
+            profile_url = async_sign_path(
+                hass, URL_PROFILE,
+                timedelta(seconds=PROFILE_LINK_LIFETIME),
+                refresh_token_id=_refresh_token_id(request))
+        except ValueError as error:
+            _LOGGER.error("Could not sign the profile link: %s", error)
+            return web.Response(
+                status=500, text="Home Assistant would not sign the link.")
+
+        body = await hass.async_add_executor_job(
+            page.build, profile_url, hass.config.language)
+
+        return web.Response(
+            body=body,
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "X-Content-Type-Options": "nosniff",
+                # The page loads nothing and posts nowhere: its own
+                # inline stylesheet is the only thing it needs.
+                "Content-Security-Policy":
+                    "default-src 'none'; style-src 'unsafe-inline'; "
+                    "base-uri 'none'; form-action 'none'; "
+                    # Nothing frames a page carrying a signed link.
+                    "frame-ancestors 'none'",
+                # A signed link has no business travelling in a header
+                # to whatever the user opens next.
+                "Referrer-Policy": "no-referrer",
+                "Cache-Control": "no-store",
+            },
+        )
+
+
 class PreviewView(HomeAssistantView):
     """The plist in the clear, to see what reaches the phone."""
 
@@ -319,5 +397,5 @@ class PreviewView(HomeAssistantView):
 
 def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), ListView(), ItemView(), FileView(),
-                 ProfileView(), PreviewView()):
+                 ProfileView(), InstallView(), PreviewView()):
         hass.http.register_view(view)

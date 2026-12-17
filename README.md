@@ -33,18 +33,39 @@ Worth knowing before you install it:
 - **It cannot finish the certificate install for you.** Two taps are
   Apple's, and no profile can skip them. See below.
 
-## Install
+## Installation
 
-### Through HACS
+[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=codding-nepale&repository=HA-Shortcuts&category=integration)
 
-Add this repository as a custom repository (type: *Integration*),
-install it, restart Home Assistant, then add **iOS Shortcuts** from
-*Settings → Devices & services*.
+The button opens this repository straight in HACS on your own instance
+— click it, then **Download**.
 
-### By hand
+<details>
+<summary>By hand, if the button does not work</summary>
+
+1. HACS → menu → *Custom repositories* → add
+   `https://github.com/codding-nepale/HA-Shortcuts`, category
+   *Integration*.
+2. Download "iOS Shortcuts".
+
+</details>
+
+<details>
+<summary>Without HACS at all</summary>
 
 Copy `custom_components/ios_shortcuts/` into your
-`config/custom_components/` directory and restart.
+`config/custom_components/` directory. The signing binaries travel with
+it: there is nothing to fetch and nothing to compile.
+
+</details>
+
+Then, in every case:
+
+1. Restart Home Assistant.
+2. *Settings → Devices & services → Add integration* → **iOS
+   Shortcuts**. There is nothing to fill in.
+3. Open the **iOS Shortcuts** panel that appears in the sidebar, and go
+   through the certificate once — next section.
 
 Setting it up generates this server's signing identity — a private key
 and two certificates — under `config/.ios_shortcuts/`. The key never
@@ -57,20 +78,23 @@ iOS refuses a shortcut whose signature it cannot check, so **nothing
 else in the panel works until this is done**. The panel stays locked,
 on purpose: every button it could offer would fail.
 
-1. Open the **iOS Shortcuts** panel **on the iPhone**. The *Install the
-   certificate* button only appears there — on a computer it would
-   download a profile the machine cannot use, so the panel shows a link
-   and a QR code to carry it across instead.
-2. Tap it. iOS downloads a configuration profile.
-3. **Settings → General → VPN & Device Management** → install the
-   profile.
+1. Open the **iOS Shortcuts** panel **on the iPhone** — the Home
+   Assistant app is fine. The *Install the certificate* button only
+   appears there; on a computer the panel shows a link and a QR code to
+   carry it across instead, since a profile is no use to the machine.
+2. Tap it. Safari opens on a short page that downloads the profile for
+   you — tap **Allow** when iOS asks. (Safari, even from inside the
+   app: iOS installs a profile from there and from nowhere else.)
+3. **Settings → Profile Downloaded**, near the top → **Install**.
 4. **Settings → General → About → Certificate Trust Settings** → switch
    it on.
+5. Press **Back to Home Assistant** on the page, then **I installed and
+   trusted it** in the panel.
 
-Step 4 is not optional and cannot be automated: Apple deliberately
-requires a human to grant full trust to a root certificate that did not
-come from a device management server. Once it is done, come back and
-press **I installed and trusted it**.
+Steps 3 and 4 are Apple's, not ours, and cannot be automated by
+anybody: iOS deliberately requires a human to grant full trust to a
+root certificate that did not come from a device management server. One
+tap on our side, two on theirs, once per phone.
 
 That answer is kept on the server. If you reset the phone, press *Mark
 as not installed* and the panel locks again.
@@ -118,9 +142,9 @@ response_variable: result
 ```
 
 `result.link` is a signed, short-lived URL to the built and signed
-file. `ios_shortcuts.certificate_link` returns the same thing for the
-certificate profile — handy for sending it to a phone by notification
-rather than reading a URL off a screen.
+file. `ios_shortcuts.certificate_link` returns one for the certificate
+page — handy for sending to a phone by notification rather than reading
+a URL off a screen.
 
 Both are useful with the companion app's notification action:
 
@@ -147,11 +171,14 @@ except where noted.
 | `DELETE` | `definitions/{id}` | Removes one |
 | `GET` | `preview/{id}` | The plist that would be sent, in the clear |
 | `GET` | `file/{id}` | The signed `.shortcut` — reached by signed link |
-| `GET` | `profile` | The certificate profile — reached by signed link |
+| `GET` | `install` | The page Safari opens, which fetches the profile — reached by signed link |
+| `GET` | `profile` | The certificate profile itself — reached by signed link |
 
-The last two are what the phone opens. Safari carries no Home Assistant
-token, so they are reached through a link Home Assistant signed itself;
-the signature is checked before the request ever arrives here.
+The last three are what the phone opens. Safari carries no Home
+Assistant token, so they are reached through a link Home Assistant
+signed itself; the signature is checked before the request ever arrives
+here. `install` mints the `profile` link it points at, there and then,
+against the token the request came in with.
 
 ## The signing binaries
 

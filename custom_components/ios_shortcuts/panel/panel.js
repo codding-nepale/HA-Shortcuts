@@ -20,6 +20,33 @@ const ON_APPLE_MOBILE =
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
+// Inside the Home Assistant app, two separate things go wrong, and
+// both are fatal. The app adds a parameter of its own to whatever it
+// loads, which is not part of what the link was signed for, so the
+// server rejects the request and the web view reports a lost session.
+// And iOS installs a configuration profile from Safari only — never
+// from an app's web view. So in here the phone is sent out to Safari
+// rather than asked to follow the link where it stands.
+const IN_COMPANION_APP =
+  /HomeAssistant|Home ?Assistant\//i.test(navigator.userAgent);
+
+// How long a fetched link is treated as still good. They last fifteen
+// minutes; ten leaves room for the trip through Safari.
+const LINK_FRESH_MS = 10 * 60 * 1000;
+
+// Long enough for Safari to take over, short enough that someone left
+// staring at an unchanged screen is not left there for long.
+const FALLBACK_DELAY_MS = 1800;
+
+// x-safari-https: is how a page leaves someone else's web view for
+// Safari itself. Anything that is not an ordinary web address is left
+// alone rather than mangled.
+function throughSafari(url) {
+  return url
+    .replace(/^https:\/\//i, "x-safari-https://")
+    .replace(/^http:\/\//i, "x-safari-http://");
+}
+
 const STYLE = `
   :host { display: block; padding: 16px; max-width: 980px; margin: 0 auto;
           color: var(--primary-text-color);
@@ -77,6 +104,7 @@ class IosShortcutsPanel extends HTMLElement {
     this._error = "";
     this._loaded = false;
     this._draft = null;
+    this._installLink = null;
   }
 
   set hass(hass) {
@@ -151,9 +179,16 @@ class IosShortcutsPanel extends HTMLElement {
     if (ON_APPLE_MOBILE) {
       // Only here: on anything else the button would download a
       // profile the machine cannot use.
+      //
+      // The link is fetched now rather than on the tap. Asking for it
+      // on the tap means waiting for a round trip, and by the time the
+      // answer arrives the tap no longer counts as a user gesture —
+      // which is exactly what iOS requires before it will leave the
+      // app. Fetched in advance, the button acts on the spot.
+      this._prefetchInstall();
       row.append(this._node("button", {
         text: words.install_certificate,
-        onClick: () => this._openCertificate(),
+        onClick: () => this._openCertificate(holder),
       }));
     } else {
       card.append(this._node("p", { text: words.iphone_only }));
@@ -177,36 +212,40 @@ class IosShortcutsPanel extends HTMLElement {
     return card;
   }
 
-  async _showLink(holder, shortcutId) {
-    const words = this._words;
+  async _showLink(holder, shortcutId, note = "") {
     try {
-      const url = await this._signedLink(shortcutId);
-      holder.replaceChildren();
-      holder.append(this._node("p", { text: words.link_ready }));
-      holder.append(this._node("code", { text: url, className: "link" }));
-
-      const copy = this._node("button", {
-        className: "quiet",
-        text: words.copy,
-        onClick: async () => {
-          try {
-            await navigator.clipboard.writeText(url);
-            copy.textContent = words.copied;
-          } catch {
-            // Clipboard access can be refused; the text is on screen
-            // either way, which is what matters.
-          }
-        },
-      });
-      holder.append(this._node("div", {
-        className: "row", children: [copy],
-      }));
-      holder.append(this._qrCode(url));
+      this._renderLink(holder, await this._signedLink(shortcutId), note);
     } catch (error) {
       holder.replaceChildren(this._node("p", {
         className: "error", text: this._message(error),
       }));
     }
+  }
+
+  _renderLink(holder, url, note = "") {
+    const words = this._words;
+    holder.replaceChildren();
+    if (note) holder.append(this._node("p", { text: note }));
+    holder.append(this._node("p", { text: words.link_ready }));
+    holder.append(this._node("code", { text: url, className: "link" }));
+
+    const copy = this._node("button", {
+      className: "quiet",
+      text: words.copy,
+      onClick: async () => {
+        try {
+          await navigator.clipboard.writeText(url);
+          copy.textContent = words.copied;
+        } catch {
+          // Clipboard access can be refused; the text is on screen
+          // either way, which is what matters.
+        }
+      },
+    });
+    holder.append(this._node("div", {
+      className: "row", children: [copy],
+    }));
+    holder.append(this._qrCode(url));
   }
 
   _qrCode(url) {
@@ -230,15 +269,59 @@ class IosShortcutsPanel extends HTMLElement {
     return link;
   }
 
-  async _openCertificate() {
-    try {
-      // Navigating is what makes iOS offer to install the profile; a
-      // download attribute would save it as a file instead.
-      window.location.href = await this._signedLink(null);
-    } catch (error) {
-      this._error = this._message(error);
-      this._render();
+  _fresh(entry) {
+    return entry && Date.now() - entry.at < LINK_FRESH_MS;
+  }
+
+  _prefetchInstall() {
+    if (this._fresh(this._installLink)) return;
+    this._signedLink(null).then(
+      (url) => { this._installLink = { url, at: Date.now() }; },
+      () => {
+        // Whatever went wrong will go wrong again on the tap, and
+        // that is where there is somewhere to say so.
+      },
+    );
+  }
+
+  _openCertificate(holder) {
+    if (this._fresh(this._installLink)) {
+      this._handOver(this._installLink.url, holder, this._words.in_app);
+      return;
     }
+    this._signedLink(null).then(
+      (url) => {
+        this._installLink = { url, at: Date.now() };
+        this._handOver(url, holder, this._words.in_app);
+      },
+      (error) => {
+        holder.replaceChildren(this._node("p", {
+          className: "error", text: this._message(error),
+        }));
+      },
+    );
+  }
+
+  _handOver(url, holder, note = "") {
+    // Outside the app, following the link is all it takes: navigating
+    // is what makes iOS offer to install the profile, where a download
+    // attribute would save it as a file instead.
+    if (!IN_COMPANION_APP) {
+      window.location.href = url;
+      return;
+    }
+
+    holder.replaceChildren(
+      this._node("p", { text: this._words.opening_safari }));
+    window.location.href = throughSafari(url);
+
+    // Nothing reports whether that worked — the app either left for
+    // Safari or quietly ignored an address it did not recognise. So
+    // the link is laid out in the open a moment later, which costs
+    // nothing when Safari did open and is the whole rescue when it
+    // did not.
+    window.setTimeout(
+      () => this._renderLink(holder, url, note), FALLBACK_DELAY_MS);
   }
 
   async _setCertificate(installed) {
@@ -381,17 +464,20 @@ class IosShortcutsPanel extends HTMLElement {
       buttons.append(this._node("button", {
         text: words.install,
         onClick: async () => {
-          if (ON_APPLE_MOBILE) {
-            try {
-              window.location.href = await this._signedLink(item.id);
-            } catch (error) {
-              holder.replaceChildren(this._node("p", {
-                className: "error", text: this._message(error),
-              }));
-            }
+          if (!ON_APPLE_MOBILE) {
+            await this._showLink(holder, item.id);
             return;
           }
-          await this._showLink(holder, item.id);
+          try {
+            // Same detour as the certificate: a file fetched inside
+            // the app's web view arrives with a parameter the link was
+            // not signed for, and is refused.
+            this._handOver(await this._signedLink(item.id), holder);
+          } catch (error) {
+            holder.replaceChildren(this._node("p", {
+              className: "error", text: this._message(error),
+            }));
+          }
         },
       }));
       buttons.append(this._node("button", {

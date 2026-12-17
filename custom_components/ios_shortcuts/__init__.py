@@ -37,7 +37,7 @@ from homeassistant.helpers.typing import ConfigType
 from . import api, identity as identity_module
 from .const import (
     DOMAIN, IDENTITY_DIR, LINK_LIFETIME, PANEL, PANEL_DIR, URL_FILE,
-    URL_PROFILE,
+    URL_INSTALL,
 )
 from .store import ShortcutStore
 
@@ -121,16 +121,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         }
 
     async def certificate_link(call: ServiceCall) -> ServiceResponse:
-        """Return the link to the certificate profile.
+        """Return the link that installs the certificate.
 
-        Useful for sending it to a phone by notification, which is
-        often easier than reading a URL off a screen.
+        It points at a page rather than straight at the profile,
+        because the profile has to be fetched by Safari itself: iOS
+        installs one from there and nowhere else. The page starts the
+        download and offers the way back to the app.
+
+        Useful for sending to a phone by notification, which is often
+        easier than reading a URL off a screen.
         """
         if DOMAIN not in hass.data:
             raise ServiceValidationError(
                 "The iOS Shortcuts integration is not loaded.")
         return {
-            "link": await _signed(URL_PROFILE, call),
+            "link": await _signed(URL_INSTALL, call),
             "valid_seconds": LINK_LIFETIME,
         }
 
