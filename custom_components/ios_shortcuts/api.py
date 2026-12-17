@@ -174,8 +174,11 @@ def to_shortcut(definition: Definition) -> builder.Shortcut:
     """Turn a stored recipe into a shortcut to build."""
     return builder.Shortcut(
         name=definition.name,
-        action=definition.action,
-        payload=definition.payload,
+        steps=[
+            builder.Step(action=step.action, payload=step.payload,
+                         label=step.label)
+            for step in definition.steps
+        ],
         questions=[
             builder.Question(
                 name=q.name,

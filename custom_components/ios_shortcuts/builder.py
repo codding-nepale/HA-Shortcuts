@@ -30,9 +30,30 @@ from typing import Any
 SLOT = "\ufffc"
 
 # The Home Assistant iOS app. An action an app provides carries that
-# app's bundle identifier, followed by the intent's name.
+# app's bundle identifier, followed by the intent's own identifier.
 HA_APP = "io.robbie.HomeAssistant"
-PERFORM_ACTION = f"{HA_APP}.PerformActionAppIntent"
+HA_APP_NAME = "Home Assistant"
+# Apple's team identifier for that app, as the Shortcuts app writes it
+# into a shortcut built by hand.
+HA_TEAM = "QMQYCKL255"
+
+# "Perform action" is `PerformActionAppIntent` in the app's source, but
+# an App Intent carried over from an older SiriKit one is identified by
+# that older intent's class name — here `CallServiceIntent`. Naming the
+# struct instead is how a shortcut ends up importing as "Unknown
+# Action": the phone finds no intent by that name and keeps the entry
+# as an opaque stub.
+PERFORM_ACTION = "CallServiceIntent"
+
+# Which server the action runs against.
+#
+# The app identifies a server by a value it generated on this phone,
+# which this end has never seen and cannot guess. It does not need to:
+# an identifier the app never issued resolves to the only server set
+# up, precisely so that a shortcut synced from another device keeps
+# working. With several servers in the app, nothing can be assumed and
+# the action asks instead.
+SERVER_ID = "home-assistant"
 
 # Versions the Shortcuts app advertises. A shortcut demanding a newer
 # version than the phone's is refused on import, so we stay low.
@@ -97,6 +118,44 @@ def token_text(parts: list[str | tuple[str, str]]) -> dict[str, Any]:
     }
 
 
+def app_entity(identifier: str, title: str, subtitle: str = "") -> dict[str, Any]:
+    """A reference to something the app owns — a server, an action.
+
+    An App Intent takes these by identifier; the title and subtitle
+    are only what the Shortcuts editor shows before the app has been
+    asked to describe the real thing.
+    """
+    value: dict[str, Any] = {
+        "identifier": identifier,
+        "title": {"key": title},
+    }
+    if subtitle:
+        value["subtitle"] = {"key": subtitle}
+    return value
+
+
+def app_intent(identifier: str,
+               parameters: dict[str, Any]) -> dict[str, Any]:
+    """One of an app's actions, as a shortcut entry.
+
+    The descriptor is not decoration: without it the Shortcuts app has
+    no app to attach the entry to, and shows "Unknown Action".
+    """
+    return {
+        "WFWorkflowActionIdentifier": f"{HA_APP}.{identifier}",
+        "WFWorkflowActionParameters": {
+            "AppIntentDescriptor": {
+                "TeamIdentifier": HA_TEAM,
+                "BundleIdentifier": HA_APP,
+                "Name": HA_APP_NAME,
+                "AppIntentIdentifier": identifier,
+            },
+            "UUID": str(uuid.uuid4()),
+            **parameters,
+        },
+    }
+
+
 def dictionary(pairs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """A Shortcuts dictionary, the way the app serialises one."""
     return {
@@ -140,17 +199,32 @@ class Question:
 
 
 @dataclass
-class Shortcut:
-    """A shortcut to build.
+class Step:
+    """One thing the shortcut does.
 
     `action` is "domain.service", as in Home Assistant's developer
     tools. `payload` is the JSON sent with it, where `{name}` is
     replaced by the answer to the question of that name.
     """
 
-    name: str
     action: str
     payload: str = "{}"
+    # What the Shortcuts editor shows for it before the app has been
+    # asked. Empty means the action's own name.
+    label: str = ""
+
+
+@dataclass
+class Shortcut:
+    """A shortcut to build: a name, and the steps it runs in order.
+
+    Every question is asked once, before any step runs. So a single
+    answer can be used by several of them, and Siri holds one
+    conversation rather than one per action.
+    """
+
+    name: str
+    steps: list[Step] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
     server: str | None = None
     # The tile's glyph and colour in the Shortcuts app.
@@ -160,10 +234,11 @@ class Shortcut:
     # Run by Siri, she reads the result out instead.
     show_result: bool = True
 
-    def _payload_value(self, ids: dict[str, str]) -> dict[str, Any]:
-        """The JSON payload, with the answers slotted in."""
+    def _payload_value(self, payload: str,
+                       ids: dict[str, str]) -> dict[str, Any]:
+        """One step's JSON payload, with the answers slotted in."""
         parts: list[str | tuple[str, str]] = []
-        rest = self.payload
+        rest = payload
         while rest:
             found = _next_slot(rest, ids)
             if found is None:
@@ -176,33 +251,40 @@ class Shortcut:
         return token_text(parts)
 
     def actions(self) -> list[dict[str, Any]]:
-        steps: list[dict[str, Any]] = []
+        built: list[dict[str, Any]] = []
         ids: dict[str, str] = {}
 
+        # Every question first, so that one answer can serve several
+        # steps and Siri asks for it once rather than once per action.
         for question in self.questions:
             identifier = str(uuid.uuid4())
             ids[question.name] = identifier
-            steps.append(question.action(identifier))
+            built.append(question.action(identifier))
 
-        parameters: dict[str, Any] = {
-            "action": self.action,
-            "payload": self._payload_value(ids),
-        }
-        if self.server:
-            parameters["server"] = self.server
-        steps.append({
-            "WFWorkflowActionIdentifier": PERFORM_ACTION,
-            "WFWorkflowActionParameters": parameters,
-        })
+        server = self.server or SERVER_ID
+        for step in self.steps:
+            built.append(app_intent(PERFORM_ACTION, {
+                "server": app_entity(server, HA_APP_NAME),
+                # The action is a thing the app owns, not a string:
+                # "<server>::<domain>.<service>" is the identifier it
+                # files them under, and the one it can rebuild an
+                # action from when the server is out of reach.
+                "action": app_entity(
+                    f"{server}::{step.action}", step.label or step.action,
+                    step.action),
+                "payload": self._payload_value(step.payload, ids),
+            }))
 
         if self.show_result:
-            steps.append({
+            # The slot carries the previous action's result, which is
+            # the last step's: the one worth reading back.
+            built.append({
                 "WFWorkflowActionIdentifier":
                     "is.workflow.actions.showresult",
                 "WFWorkflowActionParameters": {"Text": text(SLOT)},
             })
 
-        return steps
+        return built
 
     def plist(self) -> dict[str, Any]:
         return shortcut_plist(self.actions(), self.glyph, self.colour)

@@ -15,12 +15,20 @@ copy-and-paste JSON.
 ## How it works, in one paragraph
 
 A shortcut built here does not make an HTTP request. It calls the
-**Home Assistant Companion app's own "Perform action" intent**, so the
-app — already signed in on that phone — talks to your server. Any
-value the shortcut needs is collected first by Apple's "Ask for Input"
-action, which is what lets Siri ask the question out loud. Home
-Assistant builds the file, **signs it with a certificate it generated
-itself**, and hands it over through a link that expires in minutes.
+**Home Assistant Companion app's own "Perform action" intent**, once
+per action, so the app — already signed in on that phone — talks to
+your server. Any value the shortcut needs is collected first by Apple's
+"Ask for Input" action, which is what lets Siri ask the question out
+loud. Home Assistant builds the file, **signs it with a certificate it
+generated itself**, and hands it over through a link that expires in
+minutes.
+
+> **One server.** The app identifies a server by a value it generated
+> on the phone, which this end has never seen. It does not need to: an
+> identifier the app does not recognise resolves to the only server set
+> up — the same rule that keeps a shortcut working when it syncs to
+> another device. With several servers in the app, the action cannot
+> tell which you meant and will ask.
 
 ## What it does not do
 
@@ -151,32 +159,41 @@ button clears the whole-house answer instead.
 
 ## Building a shortcut
 
-In the panel: **New shortcut**. It is a run of four steps, one under
-the next, in a single column — the same on a phone as on a desktop,
-rather than a desktop layout squeezed onto a phone.
+In the panel: **New shortcut**. A single column, the same on a phone as
+on a desktop rather than a desktop layout squeezed onto one.
 
 1. **What you say to Siri.** The name, which is also what the tile
    reads.
-2. **What it does.** Two pickers filled from what this server actually
-   has: the kind of thing, then the action. Then *which one* — your
-   entities, by the names you gave them, narrowed to the ones that
-   action can be pointed at.
-3. **Settings.** Whatever that action takes, drawn from its own
-   description: a number box with its range, a yes/no, a list of
-   choices, an entity picker. Each one has **Ask each time** beside
-   it — tick it and the setting becomes a question Siri asks, with
-   wording you can change.
-4. **Advanced.** For everything the pickers cannot say.
+2. **What it does, in order.** A list of actions, as many as you like.
+   Each one is a card: the kind of thing, then the action — both from
+   what this server actually has, under the names Home Assistant uses
+   everywhere else, with its own one-line description underneath. Then
+   *which one*: your entities, by the names you gave them, narrowed to
+   the ones that action can be pointed at. Then whatever settings the
+   action takes, drawn from its own description — a number box with its
+   range, a yes/no, a list of choices.
+   Each setting has **Ask each time** beside it: tick it and the
+   setting becomes a question Siri asks, with wording you can change.
+   **↑ ↓** reorder the list, **Remove** drops one, **Add an action**
+   adds the next.
+3. **Questions.** Only when a payload has been written by hand — the
+   pickers write their own.
+
+The questions are asked **once, at the start**, before any action runs.
+So one answer can feed several actions, and Siri holds a single
+conversation instead of one per action.
 
 Nothing above asks you to write JSON. A worked example — lowering a
-blind by a chosen amount: *Lower the blind* → `cover` →
-*Set position* → *Living room blind* → tick **Ask each time** on
-*Position*, and word the question *By how much?*. That is the whole
-thing.
+blind by a chosen amount: *Lower the blind* → *Cover* → *Set position*
+→ *Living room blind* → tick **Ask each time** on *Position*, and word
+the question *By how much?*. That is the whole thing. Want the lamp off
+at the same time? **Add an action** → *Light* → *Turn off* → *Living
+room lamp*.
 
 ### When you do want the JSON
 
-Step 4 shows exactly what will be sent, and lets you take it over:
+Every action card has **Write the JSON myself**, which shows exactly
+what that action will send and lets you take it over:
 
 ```json
 {
@@ -185,12 +202,13 @@ Step 4 shows exactly what will be sent, and lets you take it over:
 }
 ```
 
-The moment you type in that box it is yours — the pickers stop
-rewriting it, and the questions become yours to edit too. *Rebuild it
-from the choices above* hands it back. Editing a shortcut that already
-exists opens there as well: reading a free-form payload back into
-pickers is guesswork, and guessing wrong would quietly rewrite your
-work.
+The moment you type in that box that action is yours — the pickers stop
+rewriting it, and a **Questions** step appears for the ones its
+placeholders refer to. *Rebuild it from the choices above* hands it
+back. One action can be written by hand while the rest stay on the
+pickers. Editing a shortcut that already exists opens this way too:
+reading a free-form payload back into pickers is guesswork, and
+guessing wrong would quietly rewrite your work.
 
 A placeholder goes in unquoted for a number and quoted for text, since
 the server substitutes it as it stands. The payload is checked before
@@ -240,7 +258,7 @@ except where noted.
 | `POST` | `status` | Records whether the certificate is trusted, for the whole house |
 | `GET` | `devices` | The Apple devices the companion app registered, with what is known about each |
 | `PUT` | `devices/{id}` | Sets whether that phone trusts the root; refuses an id that is not one of them |
-| `GET` | `definitions` | The stored recipes |
+| `GET` | `definitions` | The stored recipes, each with its list of steps |
 | `POST` | `definitions` | Creates one |
 | `PUT` | `definitions/{id}` | Replaces one |
 | `DELETE` | `definitions/{id}` | Removes one |

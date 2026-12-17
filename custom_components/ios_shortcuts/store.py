@@ -1,10 +1,10 @@
 """Shortcut definitions, and keeping them on disk.
 
-A definition here is only a recipe: a name, a Home Assistant action,
-the JSON payload that goes with it, and the questions to ask before
-sending it. The file the phone installs is built on demand from that
-recipe — the binary is never kept, since it would go stale the moment
-the recipe is edited.
+A definition here is only a recipe: a name, the Home Assistant actions
+it runs in order with the JSON that goes with each, and the questions
+to ask before any of them run. The file the phone installs is built on
+demand from that recipe — the binary is never kept, since it would go
+stale the moment the recipe is edited.
 
 The certificate flag lives here too. Nothing in this integration is
 usable until the signing root is trusted on the phone, so that one
@@ -38,6 +38,9 @@ MAX_NAME = 120
 MAX_PROMPT = 200
 MAX_PAYLOAD = 4000
 MAX_QUESTIONS = 10
+# Steps in one shortcut. Generous for anything a person assembles by
+# hand, and a bound on what a single recipe can cost to store.
+MAX_STEPS = 20
 
 # Phones, not a fleet. The limit is there so that a loop somewhere
 # cannot quietly fill the storage file with them.
@@ -102,16 +105,56 @@ class Question:
 
 
 @dataclass
-class Definition:
-    name: str
+class Step:
+    """One thing a shortcut does: an action and the data for it."""
+
     action: str
     payload: str = "{}"
+    # What the Shortcuts app shows for this step before it has asked
+    # Home Assistant: the action's own name, in the language of
+    # whoever built it. Cosmetic, and never trusted for anything.
+    label: str = ""
+
+    @staticmethod
+    def from_dict(raw: dict[str, Any]) -> "Step":
+        return Step(
+            action=str(raw.get("action", "")),
+            payload=str(raw.get("payload", "{}")),
+            label=_clean(raw.get("label"), MAX_NAME),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Definition:
+    """A recipe: a name, the steps it runs in order, and what to ask
+    before any of them do.
+
+    A shortcut used to be one action. It is now a list, because that
+    is what anybody actually wants out of one — turn the lamp on *and*
+    close the blind — and because asking Siri the same question twice
+    to do two things is not an interface.
+    """
+
+    name: str
+    steps: list[Step] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
     glyph: int = 59511
     colour: int = 4274264319
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     created: str = ""
     modified: str = ""
+
+    @property
+    def action(self) -> str:
+        """The first action, for whatever still thinks in the singular."""
+        return self.steps[0].action if self.steps else ""
+
+    @property
+    def payload(self) -> str:
+        return self.steps[0].payload if self.steps else "{}"
 
     @staticmethod
     def from_dict(raw: dict[str, Any]) -> "Definition":
@@ -126,10 +169,24 @@ class Definition:
             for q in raw.get("questions", [])
             if isinstance(q, dict)
         ][:MAX_QUESTIONS + 1]
+
+        # A recipe written before this was a list — on disk, or by a
+        # caller that never heard of steps — is one step.
+        listed = raw.get("steps")
+        if isinstance(listed, list) and listed:
+            steps = [
+                Step.from_dict(one) for one in listed
+                if isinstance(one, dict)
+            ][:MAX_STEPS + 1]
+        else:
+            steps = [Step(
+                action=str(raw.get("action", "")),
+                payload=str(raw.get("payload", "{}")),
+            )]
+
         return Definition(
             name=str(raw.get("name", "")),
-            action=str(raw.get("action", "")),
-            payload=str(raw.get("payload", "{}")),
+            steps=steps,
             questions=questions,
             glyph=_as_int(raw.get("glyph"), 59511),
             colour=_as_int(raw.get("colour"), 4274264319),
@@ -139,7 +196,14 @@ class Definition:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        # The first step under the old names as well. A panel still
+        # running from a browser cache, or anything written against
+        # the single-action shape, then shows a shortcut rather than
+        # a blank row.
+        data["action"] = self.action
+        data["payload"] = self.payload
+        return data
 
     def validate(self) -> None:
         """Refuse early what would build an unusable shortcut.
@@ -152,14 +216,22 @@ class Definition:
         if len(self.name) > MAX_NAME:
             raise InvalidDefinition(
                 f"The name is longer than {MAX_NAME} characters.")
-        if not ACTION_PATTERN.match(self.action):
+        if not self.steps:
+            raise InvalidDefinition("A shortcut has to do at least one thing.")
+        if len(self.steps) > MAX_STEPS:
             raise InvalidDefinition(
-                "The action must read 'domain.service', for example "
-                "'cover.set_cover_position'."
-            )
-        if len(self.payload) > MAX_PAYLOAD:
-            raise InvalidDefinition(
-                f"The payload is longer than {MAX_PAYLOAD} characters.")
+                f"A shortcut may run at most {MAX_STEPS} actions.")
+        for number, step in enumerate(self.steps, start=1):
+            if not ACTION_PATTERN.match(step.action):
+                raise InvalidDefinition(
+                    f"Action {number} must read 'domain.service', for "
+                    "example 'cover.set_cover_position'."
+                )
+            if len(step.payload) > MAX_PAYLOAD:
+                raise InvalidDefinition(
+                    f"The data of action {number} is longer than "
+                    f"{MAX_PAYLOAD} characters."
+                )
         if len(self.questions) > MAX_QUESTIONS:
             raise InvalidDefinition(
                 f"A shortcut may ask at most {MAX_QUESTIONS} questions.")
@@ -189,37 +261,40 @@ class Definition:
                     f"{MAX_PROMPT} characters."
                 )
 
-        # The payload has to be real JSON once the answers are
+        # Each payload has to be real JSON once the answers are
         # substituted. Try a number, then a string: '{"p": {h}}' only
         # parses with the first, '{"n": "{h}"}' only with the second,
         # and both have to be allowed.
-        for replacement in ("0", '"x"'):
-            attempt = self.payload
-            for question in self.questions:
-                attempt = attempt.replace(
-                    "{" + question.name + "}", replacement)
-            try:
-                payload = json.loads(attempt)
-            except ValueError:
-                continue
-            if not isinstance(payload, dict):
+        for number, step in enumerate(self.steps, start=1):
+            for replacement in ("0", '"x"'):
+                attempt = step.payload
+                for question in self.questions:
+                    attempt = attempt.replace(
+                        "{" + question.name + "}", replacement)
+                try:
+                    payload = json.loads(attempt)
+                except ValueError:
+                    continue
+                if not isinstance(payload, dict):
+                    raise InvalidDefinition(
+                        f"The data of action {number} must be a JSON "
+                        "object."
+                    )
+                break
+            else:
                 raise InvalidDefinition(
-                    "The action data must be a JSON object.")
-            break
-        else:
-            raise InvalidDefinition(
-                "The action data is not valid JSON once the answers are "
-                "substituted."
-            )
+                    f"The data of action {number} is not valid JSON once "
+                    "the answers are substituted."
+                )
 
-        unknown = set(
-            re.findall(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}", self.payload)
-        ) - seen
-        if unknown:
-            raise InvalidDefinition(
-                "These placeholders have no matching question: "
-                + ", ".join(sorted(unknown))
-            )
+            unknown = set(
+                re.findall(r"\{([a-zA-Z_][a-zA-Z_0-9]*)\}", step.payload)
+            ) - seen
+            if unknown:
+                raise InvalidDefinition(
+                    f"These placeholders in action {number} have no "
+                    "matching question: " + ", ".join(sorted(unknown))
+                )
 
 
 def _clean(value: Any, limit: int) -> str:

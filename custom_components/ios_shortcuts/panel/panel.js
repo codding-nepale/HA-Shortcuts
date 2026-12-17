@@ -11,7 +11,16 @@
 // refused on import with no useful message — offering the buttons
 // would only waste the user's time.
 
-import { translate } from "./translations.js";
+// The wording lives in its own file, and that file is fetched with the
+// same version this one was. Home Assistant serves both with a year of
+// Cache-Control, so a table fetched without the version is the table
+// from whenever this browser first saw the panel: every key added
+// since reads as undefined, and the interface draws itself with blank
+// labels and no explanation. The version in our own address is the one
+// thing guaranteed to move with a release.
+const VERSION = new URL(import.meta.url).searchParams.get("v") || "";
+const { translate } = await import(
+  `./translations.js${VERSION ? `?v=${encodeURIComponent(VERSION)}` : ""}`);
 
 // iPhone and iPad report themselves plainly. Recent iPads claim to be
 // a Mac, so a Mac with a touch screen is counted too — Apple ships no
@@ -76,12 +85,39 @@ const CONFIRMED = "confirmed";
 // a control character.
 const ASK = "@@";
 
+// The wording, with a key the table does not carry made visible.
+//
+// Such a key used to render as nothing whatsoever: labels, titles and
+// hints all blank, an interface nobody can read and nobody can report
+// either, since there is nothing on screen to quote. Showing the key
+// is ugly on purpose — it says where to look.
+function wording(language) {
+  const table = translate(language);
+  return new Proxy(table, {
+    get: (held, key) => (typeof key !== "string" || key in held
+      ? held[key]
+      : `[${key}]`),
+  });
+}
+
 // A question's name is not free-form: the payload refers to it
 // between braces and the server checks the spelling, so whatever the
 // field is called has to be filed down to an identifier first.
 function safeName(text) {
   const cleaned = String(text).replace(/[^A-Za-z0-9_]/g, "_");
   return /^[A-Za-z_]/.test(cleaned) ? cleaned : `f_${cleaned}`;
+}
+
+// Two steps can both want a "position", and the payloads refer to
+// their answers by name — so the second one has to be called
+// something else. It is then asked for separately, which is the
+// honest reading: two settings, two answers.
+function freeName(base, taken) {
+  let name = base;
+  let number = 2;
+  while (taken.has(name)) name = `${base}_${number++}`;
+  taken.add(name);
+  return name;
 }
 
 // Home Assistant groups some of a service's fields into collapsible
@@ -190,6 +226,14 @@ const STYLE = `
          font-size: .85rem; color: var(--secondary-text-color); }
   .ask input[type="checkbox"] { width: auto; flex: 0 0 auto;
                                 margin: 0; padding: 0; }
+
+  /* Each action is a card of its own inside the step that holds the
+     list, so that what belongs to which is never in doubt. */
+  .action { border: 1px solid var(--divider-color, #e0e0e0);
+            border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
+            background: var(--secondary-background-color, #fafafa); }
+  .action-title { font-weight: 600; overflow-wrap: anywhere; }
+  .action .row button { padding: 6px 10px; }
 `;
 
 class IosShortcutsPanel extends HTMLElement {
@@ -197,7 +241,7 @@ class IosShortcutsPanel extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._hass = null;
-    this._words = translate("en");
+    this._words = wording("en");
     this._status = null;
     this._items = [];
     this._error = "";
@@ -217,7 +261,7 @@ class IosShortcutsPanel extends HTMLElement {
   set hass(hass) {
     const first = this._hass === null;
     this._hass = hass;
-    this._words = translate(hass.language);
+    this._words = wording(hass.language);
     if (first) this._refresh();
   }
 
@@ -751,6 +795,18 @@ class IosShortcutsPanel extends HTMLElement {
     return {
       id: "",
       name: "",
+      // What it does, in order. A shortcut is a list of these, the
+      // way one in Apple's app is: turning a lamp on and closing a
+      // blind is one shortcut, not two.
+      steps: [this._blankStep()],
+      // Only used while a step's JSON is being written by hand: the
+      // pickers produce their own questions and name them themselves.
+      questions: [],
+    };
+  }
+
+  _blankStep() {
+    return {
       domain: "",
       service: "",
       entity: "",
@@ -764,13 +820,58 @@ class IosShortcutsPanel extends HTMLElement {
       // the choices above stop rewriting it.
       manual: false,
       payload: "{}",
-      questions: [],
     };
   }
 
   _fieldsOf(domain, service) {
     if (!domain || !service) return {};
     return flatFields(this._hass?.services?.[domain]?.[service]?.fields);
+  }
+
+  /** What Home Assistant calls this, in the reader's language.
+   *
+   *  Names and descriptions of actions and their settings are not in
+   *  the service list any more — they live in the frontend's
+   *  translations, which is why an editor reading the list alone can
+   *  only show `cover.set_cover_position` and `position`. The
+   *  frontend hands every panel the same lookup it uses itself. */
+  _say(key, fallback = "") {
+    try {
+      return this._hass?.localize?.(key) || fallback;
+    } catch {
+      // A panel is not worth breaking over a missing translation.
+      return fallback;
+    }
+  }
+
+  _domainName(domain) {
+    return this._say(`component.${domain}.title`, domain);
+  }
+
+  _actionName(domain, service) {
+    const known = this._hass?.services?.[domain]?.[service];
+    return this._say(
+      `component.${domain}.services.${service}.name`,
+      known?.name || service);
+  }
+
+  _actionAbout(domain, service) {
+    const known = this._hass?.services?.[domain]?.[service];
+    return this._say(
+      `component.${domain}.services.${service}.description`,
+      known?.description || "");
+  }
+
+  _fieldName(domain, service, key, field) {
+    return this._say(
+      `component.${domain}.services.${service}.fields.${key}.name`,
+      field?.name || key);
+  }
+
+  _fieldAbout(domain, service, key, field) {
+    return this._say(
+      `component.${domain}.services.${service}.fields.${key}.description`,
+      field?.description || "");
   }
 
   /** Which domains an action can be pointed at, or null when it takes
@@ -797,39 +898,51 @@ class IosShortcutsPanel extends HTMLElement {
     return rows;
   }
 
-  /** The recipe the server is given: an action, a payload carrying a
-   *  placeholder wherever Siri has to ask, and the matching questions.
+  /** One step as the server wants it: an action, a payload carrying a
+   *  placeholder wherever Siri has to ask, and the questions behind
+   *  those placeholders.
    *
    *  Built from the choices — unless the JSON has been taken over by
-   *  hand, in which case what was typed is what was meant. */
-  _compose(draft) {
-    const action = draft.domain && draft.service
-      ? `${draft.domain}.${draft.service}`
+   *  hand, in which case what was typed is what was meant.
+   *
+   *  `taken` is every question name already spoken for by an earlier
+   *  step. Two steps can both want "position", and they cannot both
+   *  be called that: the second becomes "position_2", asked and
+   *  answered separately. */
+  _composeStep(step, taken = new Set()) {
+    const action = step.domain && step.service
+      ? `${step.domain}.${step.service}`
       : "";
-    if (draft.manual) {
-      return { action, payload: draft.payload, questions: draft.questions };
+    // What the Shortcuts app will show for this step, in the language
+    // this panel is being read in.
+    const label = action
+      ? this._actionName(step.domain, step.service)
+      : "";
+    if (step.manual) {
+      return { action, label, payload: step.payload, questions: [] };
     }
 
     const data = {};
     const questions = [];
     const asked = new Set();
-    if (draft.entity) data.entity_id = draft.entity;
+    if (step.entity) data.entity_id = step.entity;
 
     for (const [key, field] of Object.entries(
-      this._fieldsOf(draft.domain, draft.service))) {
+      this._fieldsOf(step.domain, step.service))) {
       const shape = shapeOf(field);
-      if (draft.ask[key]) {
-        const name = safeName(key);
+      if (step.ask[key]) {
+        const name = freeName(safeName(key), taken);
         asked.add(name);
         data[key] = `${ASK}${name}${ASK}`;
         questions.push({
           name,
-          prompt: draft.prompts[key] || field.name || key,
+          prompt: step.prompts[key]
+            || this._fieldName(step.domain, step.service, key, field),
           type: shape === "number" ? "Number" : "Text",
         });
         continue;
       }
-      const value = draft.values[key];
+      const value = step.values[key];
       if (value === undefined || value === "") continue;
       if (shape === "number") {
         const number = Number(value);
@@ -853,28 +966,50 @@ class IosShortcutsPanel extends HTMLElement {
         return question.type === "Number" ? `{${name}}` : `"{${name}}"`;
       });
 
-    return { action, payload, questions };
+    return { action, label, payload, questions };
   }
 
-  _settingRow(draft, key, field) {
+  /** The whole recipe: every step, and every question behind them.
+   *
+   *  The hand-written questions come first and keep their names, so
+   *  that a payload typed out by hand still matches what it refers
+   *  to; the generated ones step around whatever is already taken. */
+  _compose(draft) {
+    const byHand = draft.steps.some((one) => one.manual);
+    const questions = byHand
+      ? draft.questions.map((one) => ({ ...one }))
+      : [];
+    const taken = new Set(questions.map((one) => one.name));
+    const steps = [];
+    for (const step of draft.steps) {
+      const built = this._composeStep(step, taken);
+      steps.push({
+        action: built.action, payload: built.payload, label: built.label,
+      });
+      questions.push(...built.questions);
+    }
+    return { steps, questions };
+  }
+
+  _settingRow(step, key, field) {
     const words = this._words;
     const box = this._node("div", { className: "setting" });
-    const label = field.name || key;
-    const asked = Boolean(draft.ask[key]);
+    const label = this._fieldName(step.domain, step.service, key, field);
+    const asked = Boolean(step.ask[key]);
 
     box.append(asked
       ? this._field(
         `${label} — ${words.what_siri_asks}`,
-        draft.prompts[key] ?? (field.description || label),
-        (value) => { draft.prompts[key] = value; })
-      : this._settingInput(draft, key, field, label));
+        step.prompts[key] ?? label,
+        (value) => { step.prompts[key] = value; })
+      : this._settingInput(step, key, field, label));
 
     const toggle = this._node("label", { className: "ask" });
     const tick = this._node("input");
     tick.type = "checkbox";
     tick.checked = asked;
     tick.addEventListener("change", () => {
-      draft.ask[key] = tick.checked;
+      step.ask[key] = tick.checked;
       this._render();
     });
     toggle.append(tick);
@@ -883,12 +1018,12 @@ class IosShortcutsPanel extends HTMLElement {
     return box;
   }
 
-  _settingInput(draft, key, field, label) {
+  _settingInput(step, key, field, label) {
     const words = this._words;
     const shape = shapeOf(field);
-    const value = draft.values[key] ?? "";
-    const hint = field.description || "";
-    const keep = (chosen) => { draft.values[key] = chosen; };
+    const value = step.values[key] ?? "";
+    const hint = this._fieldAbout(step.domain, step.service, key, field);
+    const keep = (chosen) => { step.values[key] = chosen; };
 
     if (shape === "boolean") {
       return this._select(label, value, [
@@ -967,48 +1102,56 @@ class IosShortcutsPanel extends HTMLElement {
     return holder;
   }
 
-  _forgetChoices(draft) {
-    draft.entity = "";
-    draft.values = {};
-    draft.ask = {};
-    draft.prompts = {};
+  _forgetChoices(step) {
+    step.entity = "";
+    step.values = {};
+    step.ask = {};
+    step.prompts = {};
   }
 
-  _advanced(draft) {
+  _advanced(draft, step) {
     const words = this._words;
     const holder = this._node("div");
 
     const toggle = this._node("label", { className: "ask" });
     const tick = this._node("input");
     tick.type = "checkbox";
-    tick.checked = draft.advanced;
+    tick.checked = step.advanced;
     tick.addEventListener("change", () => {
-      draft.advanced = tick.checked;
+      step.advanced = tick.checked;
       this._render();
     });
     toggle.append(tick);
     toggle.append(this._node("span", { text: words.advanced_on }));
     holder.append(toggle);
-    if (!draft.advanced) return holder;
+    if (!step.advanced) return holder;
 
-    const built = this._compose(draft);
+    // What this step alone will send. The names its questions get
+    // depend on the steps before it, so it is composed in place.
+    const taken = new Set(draft.questions.map((one) => one.name));
+    for (const earlier of draft.steps) {
+      if (earlier === step) break;
+      for (const one of this._composeStep(earlier, taken).questions) {
+        taken.add(one.name);
+      }
+    }
+    const built = this._composeStep(step, taken);
+
     holder.append(this._field(
       words.will_send, built.payload,
       (value) => {
-        if (!draft.manual) {
+        if (!step.manual) {
           // Take over what the choices produced, questions included.
           // Without them the placeholders left behind would have
           // nothing to match, and the server would turn it all down.
-          draft.questions = built.questions;
-          draft.manual = true;
+          draft.questions = draft.questions.concat(built.questions);
+          step.manual = true;
         }
-        draft.payload = value;
+        step.payload = value;
       },
       { multiline: true, hint: words.advanced_hint }));
 
-    if (draft.manual) {
-      holder.append(this._questionsEditor(draft));
-    } else if (built.questions.length) {
+    if (!step.manual && built.questions.length) {
       holder.append(this._node("div", {
         className: "muted",
         text: `${words.questions} · `
@@ -1020,13 +1163,132 @@ class IosShortcutsPanel extends HTMLElement {
       className: "quiet",
       text: words.rebuild,
       onClick: () => {
-        draft.manual = false;
-        draft.payload = "{}";
-        draft.questions = [];
+        step.manual = false;
+        step.payload = "{}";
         this._render();
       },
     }));
     return holder;
+  }
+
+  /** One action in the list: what it is, what to point it at, what to
+   *  set, and the way out to the JSON underneath. */
+  _actionCard(draft, step, index) {
+    const words = this._words;
+    const services = this._hass?.services || {};
+    const card = this._node("div", { className: "action" });
+
+    const head = this._node("div", { className: "between" });
+    const chosen = services[step.domain]?.[step.service];
+    head.append(this._node("div", {
+      className: "action-title",
+      text: `${index + 1}. ` + (chosen
+        ? `${this._domainName(step.domain)} · `
+          + this._actionName(step.domain, step.service)
+        : words.choose),
+    }));
+
+    // Moving one up or down is how a list of things that happen in
+    // order gets put right; it is not worth a drag-and-drop.
+    const buttons = this._node("div", { className: "row" });
+    const move = (to) => {
+      const [taken] = draft.steps.splice(index, 1);
+      draft.steps.splice(to, 0, taken);
+      this._render();
+    };
+    if (index > 0) {
+      buttons.append(this._node("button", {
+        className: "quiet", text: "↑",
+        attributes: { title: words.move_up, "aria-label": words.move_up },
+        onClick: () => move(index - 1),
+      }));
+    }
+    if (index < draft.steps.length - 1) {
+      buttons.append(this._node("button", {
+        className: "quiet", text: "↓",
+        attributes: { title: words.move_down, "aria-label": words.move_down },
+        onClick: () => move(index + 1),
+      }));
+    }
+    if (draft.steps.length > 1) {
+      buttons.append(this._node("button", {
+        className: "danger", text: words.remove,
+        onClick: () => { draft.steps.splice(index, 1); this._render(); },
+      }));
+    }
+    head.append(buttons);
+    card.append(head);
+
+    // Both lists are sorted on what is shown, not on the identifier
+    // underneath: "Volet roulant" belongs under V, whatever `cover`
+    // would suggest.
+    const byName = (a, b) => a.label.localeCompare(b.label);
+    card.append(this._select(
+      words.pick_domain, step.domain,
+      [{ value: "", label: words.choose }].concat(
+        Object.keys(services).map((one) => ({
+          value: one, label: this._domainName(one),
+        })).sort(byName)),
+      (value) => {
+        step.domain = value;
+        step.service = "";
+        this._forgetChoices(step);
+        this._render();
+      }));
+
+    if (services[step.domain]) {
+      card.append(this._select(
+        words.pick_service, step.service,
+        [{ value: "", label: words.choose }].concat(
+          Object.keys(services[step.domain]).map((one) => ({
+            value: one, label: this._actionName(step.domain, one),
+          })).sort(byName)),
+        (value) => {
+          step.service = value;
+          this._forgetChoices(step);
+          this._render();
+        }));
+    }
+
+    const about = chosen
+      ? this._actionAbout(step.domain, step.service) : "";
+    if (about) {
+      // Home Assistant's own words for what this action does, in the
+      // reader's language. Better than anything written here.
+      card.append(this._node("p", { className: "muted", text: about }));
+    }
+    if (chosen) {
+      // And the identifier itself, small, for whoever is looking for
+      // exactly that.
+      card.append(this._node("code", {
+        text: `${step.domain}.${step.service}`,
+      }));
+    }
+
+    if (chosen) {
+      const targets = this._targetDomains(step.domain, step.service);
+      if (targets) {
+        card.append(this._select(
+          words.pick_entity, step.entity,
+          [{ value: "", label: words.no_entity }].concat(
+            this._entitiesFor(targets)),
+          (value) => { step.entity = value; this._render(); }));
+      }
+
+      const fields = this._fieldsOf(step.domain, step.service);
+      const keys = Object.keys(fields);
+      if (!keys.length) {
+        card.append(this._node("p", {
+          className: "muted", text: words.no_fields,
+        }));
+      }
+      for (const key of keys) {
+        card.append(this._settingRow(step, key, fields[key]));
+      }
+    }
+
+    card.append(this._advanced(draft, step));
+    return card;
   }
 
   _editor() {
@@ -1036,76 +1298,41 @@ class IosShortcutsPanel extends HTMLElement {
     card.append(this._node("h2", {
       text: draft.id ? words.edit : words.new_shortcut,
     }));
+    // What this thing is, before the first field: a shortcut on the
+    // phone that asks its questions, then has the app carry out each
+    // action in turn.
+    card.append(this._node("p", {
+      className: "muted", text: words.how_it_works,
+    }));
 
     const flow = this._node("div", { className: "flow" });
 
     // 1 — what it is called, which is what Siri listens for.
     this._step(flow, 1, words.step_name, this._field(
-      "", draft.name, (value) => { draft.name = value; }));
+      "", draft.name, (value) => { draft.name = value; },
+      { hint: words.name_hint }));
 
-    // 2 — what it does, picked from what this server actually has,
-    //     rather than typed out and hoped for.
-    const services = this._hass?.services || {};
-    const what = this._node("div");
-    what.append(this._select(
-      words.pick_domain, draft.domain,
-      [{ value: "", label: words.choose }].concat(
-        Object.keys(services).sort().map((one) => ({
-          value: one, label: one,
-        }))),
-      (value) => {
-        draft.domain = value;
-        draft.service = "";
-        this._forgetChoices(draft);
+    // 2 — what it does: as many actions as wanted, in order, each
+    //     picked from what this server actually has.
+    const list = this._node("div");
+    draft.steps.forEach((step, index) => {
+      list.append(this._actionCard(draft, step, index));
+    });
+    list.append(this._node("button", {
+      className: "quiet",
+      text: words.add_action,
+      onClick: () => {
+        draft.steps.push(this._blankStep());
         this._render();
-      }));
+      },
+    }));
+    this._step(flow, 2, words.step_actions, list);
 
-    if (services[draft.domain]) {
-      what.append(this._select(
-        words.pick_service, draft.service,
-        [{ value: "", label: words.choose }].concat(
-          Object.keys(services[draft.domain]).sort().map((one) => ({
-            value: one,
-            label: services[draft.domain][one]?.name || one,
-          }))),
-        (value) => {
-          draft.service = value;
-          this._forgetChoices(draft);
-          this._render();
-        }));
-
-      const targets = this._targetDomains(draft.domain, draft.service);
-      if (targets) {
-        what.append(this._select(
-          words.pick_entity, draft.entity,
-          [{ value: "", label: words.no_entity }].concat(
-            this._entitiesFor(targets)),
-          (value) => { draft.entity = value; this._render(); }));
-      }
+    // 3 — the questions, which only need editing when a payload has
+    //     been taken over by hand. The pickers write their own.
+    if (draft.steps.some((one) => one.manual)) {
+      this._step(flow, 3, words.step_questions, this._questionsEditor(draft));
     }
-    this._step(flow, 2, words.step_action, what);
-
-    // 3 — the settings that action takes, each either fixed here or
-    //     handed over to Siri to ask about.
-    const settings = this._node("div");
-    const fields = this._fieldsOf(draft.domain, draft.service);
-    const keys = Object.keys(fields);
-    if (!draft.service) {
-      settings.append(this._node("p", {
-        className: "muted", text: words.choose,
-      }));
-    } else if (!keys.length) {
-      settings.append(this._node("p", {
-        className: "muted", text: words.no_fields,
-      }));
-    }
-    for (const key of keys) {
-      settings.append(this._settingRow(draft, key, fields[key]));
-    }
-    this._step(flow, 3, words.step_fields, settings);
-
-    // 4 — and the way out, for whatever the pickers cannot say.
-    this._step(flow, 4, words.step_advanced, this._advanced(draft));
     card.append(flow);
 
     const row = this._node("div", { className: "row" });
@@ -1126,15 +1353,23 @@ class IosShortcutsPanel extends HTMLElement {
     // Reading a free-form payload back into pickers is guesswork, and
     // guessing wrong would quietly rewrite somebody's shortcut. So one
     // that already exists opens where it can be edited exactly.
-    const [domain = "", service = ""] = String(item.action || "").split(".");
+    const listed = item.steps?.length
+      ? item.steps
+      : [{ action: item.action, payload: item.payload }];
     this._draft = Object.assign(this._blankDraft(), {
       id: item.id,
       name: item.name || "",
-      domain,
-      service,
-      advanced: true,
-      manual: true,
-      payload: item.payload ?? "{}",
+      steps: listed.map((one) => {
+        const [domain = "", service = ""] =
+          String(one.action || "").split(".");
+        return Object.assign(this._blankStep(), {
+          domain,
+          service,
+          advanced: true,
+          manual: true,
+          payload: one.payload ?? "{}",
+        });
+      }),
       questions: (item.questions || []).map((one) => ({ ...one })),
     });
     this._render();
@@ -1145,8 +1380,7 @@ class IosShortcutsPanel extends HTMLElement {
     const built = this._compose(draft);
     const body = {
       name: draft.name,
-      action: built.action,
-      payload: built.payload,
+      steps: built.steps,
       questions: built.questions,
     };
     try {
@@ -1191,7 +1425,12 @@ class IosShortcutsPanel extends HTMLElement {
       const head = this._node("div", { className: "between" });
       const left = this._node("div");
       left.append(this._node("div", { text: item.name }));
-      left.append(this._node("code", { text: item.action }));
+      // Every action it runs, in order: a shortcut is a list now, and
+      // showing only the first would hide most of what it does.
+      for (const step of (item.steps?.length
+        ? item.steps : [{ action: item.action }])) {
+        left.append(this._node("code", { text: step.action }));
+      }
       head.append(left);
 
       const holder = this._node("div");
