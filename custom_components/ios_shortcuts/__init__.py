@@ -1,0 +1,185 @@
+"""Entry point for the iOS Shortcuts integration.
+
+It keeps the recipes, serves the panel, builds and signs the files on
+demand, and hands out the short-lived signed link the phone follows to
+fetch them.
+
+The signing identity is created once, here, the first time the
+integration is set up. It never leaves this server: only the
+certificate does, and a certificate is public by nature.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from pathlib import Path
+
+try:
+    # Home Assistant swapped voluptuous for probatio along the way.
+    # The two agree on the handful of names used here, so supporting
+    # both costs one import and spares anyone on an older release.
+    import probatio as validation
+except ImportError:  # pragma: no cover - depends on the running version
+    import voluptuous as validation
+
+from homeassistant.components import panel_custom
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import (
+    HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse,
+)
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.helpers.typing import ConfigType
+
+from . import api, identity as identity_module
+from .const import (
+    DOMAIN, IDENTITY_DIR, LINK_LIFETIME, PANEL, PANEL_DIR, URL_FILE,
+    URL_PROFILE,
+)
+from .store import ShortcutStore
+
+_LOGGER = logging.getLogger(__name__)
+
+STATIC_PATH = f"/{DOMAIN}_static"
+
+SERVICE_LINK = "link"
+LINK_SCHEMA = validation.Schema({
+    validation.Required("shortcut"): str,
+})
+
+SERVICE_CERTIFICATE_LINK = "certificate_link"
+CERTIFICATE_LINK_SCHEMA = validation.Schema({})
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Declare the actions, even with no entry loaded.
+
+    An action declared here stays visible in the editor. Declared when
+    the entry loads, it would vanish whenever the integration fails to
+    load, and the automations using it would look like the ones at
+    fault.
+    """
+
+    async def _signed(path: str, call: ServiceCall) -> str:
+        """An absolute, signed, short-lived URL for that path."""
+        refresh_token_id = None
+        if call.context.user_id:
+            # Called from an automation there is no request to borrow a
+            # token from, so one of the caller's own is used instead.
+            # If that token is ever revoked the link dies with it,
+            # which is the right way round.
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if user is not None and user.refresh_tokens:
+                refresh_token_id = sorted(user.refresh_tokens)[0]
+
+        try:
+            signed = async_sign_path(
+                hass, path, timedelta(seconds=LINK_LIFETIME),
+                refresh_token_id=refresh_token_id)
+        except ValueError as error:
+            raise ServiceValidationError(
+                "Home Assistant would not sign the link: " + str(error)
+            ) from error
+
+        try:
+            return get_url(hass) + signed
+        except NoURLAvailableError as error:
+            raise ServiceValidationError(
+                "This server has no URL the phone could reach. Set one in "
+                "Settings > System > Network."
+            ) from error
+
+    async def link(call: ServiceCall) -> ServiceResponse:
+        """Return a download link, good for a few minutes."""
+        store: ShortcutStore | None = hass.data.get(DOMAIN, {}).get("store")
+        if store is None:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+        if not store.certificate_installed:
+            raise ServiceValidationError(
+                "Install and trust the signing certificate on the iPhone "
+                "first — iOS refuses shortcuts it cannot check."
+            )
+
+        wanted = call.data["shortcut"]
+        found = store.get(wanted) or next(
+            (d for d in store.all() if d.name == wanted), None)
+        if found is None:
+            raise ServiceValidationError(f"No shortcut named '{wanted}'.")
+
+        return {
+            "name": found.name,
+            "link": await _signed(f"{URL_FILE}/{found.id}", call),
+            "valid_seconds": LINK_LIFETIME,
+        }
+
+    async def certificate_link(call: ServiceCall) -> ServiceResponse:
+        """Return the link to the certificate profile.
+
+        Useful for sending it to a phone by notification, which is
+        often easier than reading a URL off a screen.
+        """
+        if DOMAIN not in hass.data:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+        return {
+            "link": await _signed(URL_PROFILE, call),
+            "valid_seconds": LINK_LIFETIME,
+        }
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_LINK, link, schema=LINK_SCHEMA,
+        supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(
+        DOMAIN, SERVICE_CERTIFICATE_LINK, certificate_link,
+        schema=CERTIFICATE_LINK_SCHEMA,
+        supports_response=SupportsResponse.ONLY)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    store = ShortcutStore(hass)
+    await store.load()
+
+    # Minting a key and two certificates blocks for a moment; the event
+    # loop should not be the one waiting.
+    directory = Path(hass.config.path(IDENTITY_DIR))
+    identity = await hass.async_add_executor_job(
+        identity_module.create, directory)
+
+    hass.data.setdefault(DOMAIN, {}).update(
+        {"store": store, "identity": identity})
+
+    api.register(hass)
+
+    static = Path(__file__).parent / PANEL_DIR
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(STATIC_PATH, str(static), False)])
+
+    await panel_custom.async_register_panel(
+        hass,
+        webcomponent_name="ios-shortcuts-panel",
+        frontend_url_path=PANEL,
+        module_url=f"{STATIC_PATH}/panel.js",
+        sidebar_title="iOS Shortcuts",
+        sidebar_icon="mdi:apple",
+        require_admin=True,
+        config={},
+        embed_iframe=False,
+    )
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    from homeassistant.components import frontend
+
+    frontend.async_remove_panel(hass, PANEL)
+    data = hass.data.get(DOMAIN, {})
+    data.pop("store", None)
+    data.pop("identity", None)
+    # The HTTP views stay registered: Home Assistant has no way to
+    # remove one, and registering them again on reload is harmless.
+    return True

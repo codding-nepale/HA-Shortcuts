@@ -1,0 +1,31 @@
+{
+  "title": "Zkratky iOS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Nastavit Zkratky iOS",
+        "description": "Home Assistant vytvoří vlastní podpisový certifikát. Potom jej nainstalujete do iPhonu z panelu Zkratky iOS: dokud mu nebude důvěřováno, iOS odmítne každou zkratku."
+      }
+    },
+    "abort": {
+      "already_configured": "Zkratky iOS jsou již nastaveny."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Získat odkaz ke stažení",
+      "description": "Sestaví a podepíše zkratku a vrátí odkaz, který iPhone může několik minut otevřít.",
+      "fields": {
+        "shortcut": {
+          "name": "Zkratka",
+          "description": "Název nebo identifikátor zkratky."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Získat odkaz na certifikát",
+      "description": "Vrátí odkaz na konfigurační profil, který nainstaluje podpisový certifikát do iPhonu.",
+      "fields": {}
+    }
+  }
+}

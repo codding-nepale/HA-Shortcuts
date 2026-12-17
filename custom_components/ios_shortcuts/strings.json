@@ -1,0 +1,31 @@
+{
+  "title": "iOS Shortcuts",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up iOS Shortcuts",
+        "description": "Home Assistant will create its own signing certificate. You then install it on your iPhone from the iOS Shortcuts panel: until it is trusted, iOS refuses every shortcut."
+      }
+    },
+    "abort": {
+      "already_configured": "iOS Shortcuts is already set up."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Get a download link",
+      "description": "Builds and signs the shortcut, then returns a link the iPhone can open for a few minutes.",
+      "fields": {
+        "shortcut": {
+          "name": "Shortcut",
+          "description": "Name or identifier of the shortcut."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Get the certificate link",
+      "description": "Returns a link to the configuration profile that installs the signing certificate on an iPhone.",
+      "fields": {}
+    }
+  }
+}

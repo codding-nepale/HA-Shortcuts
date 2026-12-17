@@ -1,0 +1,31 @@
+{
+  "title": "iOS-Kurzbefehle",
+  "config": {
+    "step": {
+      "user": {
+        "title": "iOS-Kurzbefehle einrichten",
+        "description": "Home Assistant erstellt ein eigenes Signaturzertifikat. Sie installieren es anschließend über das Panel „iOS-Kurzbefehle“ auf Ihrem iPhone: Solange es nicht vertrauenswürdig ist, lehnt iOS jeden Kurzbefehl ab."
+      }
+    },
+    "abort": {
+      "already_configured": "iOS-Kurzbefehle ist bereits eingerichtet."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Download-Link abrufen",
+      "description": "Erstellt und signiert den Kurzbefehl und gibt einen Link zurück, den das iPhone einige Minuten lang öffnen kann.",
+      "fields": {
+        "shortcut": {
+          "name": "Kurzbefehl",
+          "description": "Name oder Kennung des Kurzbefehls."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Zertifikatslink abrufen",
+      "description": "Gibt einen Link zum Konfigurationsprofil zurück, das das Signaturzertifikat auf einem iPhone installiert.",
+      "fields": {}
+    }
+  }
+}

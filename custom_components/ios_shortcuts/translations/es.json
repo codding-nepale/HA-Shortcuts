@@ -1,0 +1,31 @@
+{
+  "title": "Atajos de iOS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurar Atajos de iOS",
+        "description": "Home Assistant creará su propio certificado de firma. Luego lo instalarás en tu iPhone desde el panel Atajos de iOS: mientras no sea de confianza, iOS rechaza todos los atajos."
+      }
+    },
+    "abort": {
+      "already_configured": "Atajos de iOS ya está configurado."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Obtener un enlace de descarga",
+      "description": "Crea y firma el atajo, y devuelve un enlace que el iPhone puede abrir durante unos minutos.",
+      "fields": {
+        "shortcut": {
+          "name": "Atajo",
+          "description": "Nombre o identificador del atajo."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Obtener el enlace del certificado",
+      "description": "Devuelve un enlace al perfil de configuración que instala el certificado de firma en un iPhone.",
+      "fields": {}
+    }
+  }
+}

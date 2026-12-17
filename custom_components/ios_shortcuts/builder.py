@@ -1,0 +1,255 @@
+"""Builds .shortcut files for Apple's Shortcuts app.
+
+A shortcut is a plist whose "WFWorkflowActions" key holds the list of
+actions. Nothing else is required to write one, so there is no
+dependency here — plistlib ships with Python.
+
+The shortcuts built here call the Home Assistant app's "Perform
+action" rather than making an HTTP request. Two consequences:
+
+- no access token ever reaches the phone: the app, already
+  authenticated, talks to the server;
+- Siri can run the shortcut and ask the questions out loud, because
+  Apple's own "Ask for Input" action does the asking.
+
+The fiddly part of the format is passing a value from one action to
+the next. Apple does not write "the answer" into the text: it drops a
+U+FFFC object character and, alongside, a table saying which action
+fills that slot. That is what `token_text` builds.
+"""
+
+from __future__ import annotations
+
+import plistlib
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+# The object replacement character. Apple uses it as the slot where a
+# previous action's output will land.
+SLOT = "\ufffc"
+
+# The Home Assistant iOS app. An action an app provides carries that
+# app's bundle identifier, followed by the intent's name.
+HA_APP = "io.robbie.HomeAssistant"
+PERFORM_ACTION = f"{HA_APP}.PerformActionAppIntent"
+
+# Versions the Shortcuts app advertises. A shortcut demanding a newer
+# version than the phone's is refused on import, so we stay low.
+CLIENT_VERSION = "1200.1"
+CLIENT_RELEASE = "2.2"
+MINIMUM_CLIENT_VERSION = 900
+
+# The content types a shortcut accepts as input. Without the list it
+# shows up nowhere useful, and Siri will not offer it.
+INPUT_CLASSES = [
+    "WFAppStoreAppContentItem",
+    "WFArticleContentItem",
+    "WFContactContentItem",
+    "WFDateContentItem",
+    "WFEmailAddressContentItem",
+    "WFGenericFileContentItem",
+    "WFImageContentItem",
+    "WFiTunesProductContentItem",
+    "WFLocationContentItem",
+    "WFDCMapsLinkContentItem",
+    "WFAVAssetContentItem",
+    "WFPDFContentItem",
+    "WFPhoneNumberContentItem",
+    "WFRichTextContentItem",
+    "WFSafariWebPageContentItem",
+    "WFStringContentItem",
+    "WFURLContentItem",
+]
+
+
+def text(value: str) -> dict[str, Any]:
+    """Plain text, borrowing nothing from another action."""
+    return {
+        "Value": {"string": value, "attachmentsByRange": {}},
+        "WFSerializationType": "WFTextTokenString",
+    }
+
+
+def token_text(parts: list[str | tuple[str, str]]) -> dict[str, Any]:
+    """Text mixing literals with earlier actions' outputs.
+
+    Each part is either a string or the (uuid, output name) pair of an
+    earlier action. An output takes exactly one character, and the
+    attachment table says which one.
+    """
+    string = ""
+    attachments: dict[str, Any] = {}
+    for part in parts:
+        if isinstance(part, str):
+            string += part
+            continue
+        identifier, output = part
+        attachments[f"{{{len(string)}, 1}}"] = {
+            "Type": "ActionOutput",
+            "OutputUUID": identifier,
+            "OutputName": output,
+        }
+        string += SLOT
+    return {
+        "Value": {"string": string, "attachmentsByRange": attachments},
+        "WFSerializationType": "WFTextTokenString",
+    }
+
+
+def dictionary(pairs: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """A Shortcuts dictionary, the way the app serialises one."""
+    return {
+        "Value": {
+            "WFDictionaryFieldValueItems": [
+                {"WFItemType": 0, "WFKey": text(key), "WFValue": value}
+                for key, value in pairs.items()
+            ]
+        },
+        "WFSerializationType": "WFDictionaryFieldValue",
+    }
+
+
+@dataclass
+class Question:
+    """A value asked for at launch — on screen, or by Siri.
+
+    The name is the handle used to drop the answer into the JSON sent
+    to Home Assistant, written as `{name}`.
+    """
+
+    name: str
+    prompt: str
+    # "Number" brings up the numeric keypad and tells Siri a number is
+    # expected; "Text" accepts anything.
+    input_type: str = "Number"
+    default: str | None = None
+
+    def action(self, identifier: str) -> dict[str, Any]:
+        parameters: dict[str, Any] = {
+            "WFAskActionPrompt": self.prompt,
+            "WFInputType": self.input_type,
+            "UUID": identifier,
+        }
+        if self.default is not None:
+            parameters["WFAskActionDefaultAnswer"] = self.default
+        return {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.ask",
+            "WFWorkflowActionParameters": parameters,
+        }
+
+
+@dataclass
+class Shortcut:
+    """A shortcut to build.
+
+    `action` is "domain.service", as in Home Assistant's developer
+    tools. `payload` is the JSON sent with it, where `{name}` is
+    replaced by the answer to the question of that name.
+    """
+
+    name: str
+    action: str
+    payload: str = "{}"
+    questions: list[Question] = field(default_factory=list)
+    server: str | None = None
+    # The tile's glyph and colour in the Shortcuts app.
+    glyph: int = 59511
+    colour: int = 4274264319
+    # Visible feedback reassures when launching from the home screen.
+    # Run by Siri, she reads the result out instead.
+    show_result: bool = True
+
+    def _payload_value(self, ids: dict[str, str]) -> dict[str, Any]:
+        """The JSON payload, with the answers slotted in."""
+        parts: list[str | tuple[str, str]] = []
+        rest = self.payload
+        while rest:
+            found = _next_slot(rest, ids)
+            if found is None:
+                parts.append(rest)
+                break
+            before, name, rest = found
+            if before:
+                parts.append(before)
+            parts.append((ids[name], "Provided Input"))
+        return token_text(parts)
+
+    def actions(self) -> list[dict[str, Any]]:
+        steps: list[dict[str, Any]] = []
+        ids: dict[str, str] = {}
+
+        for question in self.questions:
+            identifier = str(uuid.uuid4())
+            ids[question.name] = identifier
+            steps.append(question.action(identifier))
+
+        parameters: dict[str, Any] = {
+            "action": self.action,
+            "payload": self._payload_value(ids),
+        }
+        if self.server:
+            parameters["server"] = self.server
+        steps.append({
+            "WFWorkflowActionIdentifier": PERFORM_ACTION,
+            "WFWorkflowActionParameters": parameters,
+        })
+
+        if self.show_result:
+            steps.append({
+                "WFWorkflowActionIdentifier":
+                    "is.workflow.actions.showresult",
+                "WFWorkflowActionParameters": {"Text": text(SLOT)},
+            })
+
+        return steps
+
+    def plist(self) -> dict[str, Any]:
+        return shortcut_plist(self.actions(), self.glyph, self.colour)
+
+    def to_bytes(self) -> bytes:
+        return plist_bytes(self.plist())
+
+
+def _next_slot(source: str, ids: dict[str, str]) -> tuple[str, str, str] | None:
+    """Find the next `{name}` that matches a question."""
+    position = 0
+    while True:
+        opening = source.find("{", position)
+        if opening == -1:
+            return None
+        closing = source.find("}", opening)
+        if closing == -1:
+            return None
+        name = source[opening + 1:closing]
+        if name in ids:
+            return source[:opening], name, source[closing + 1:]
+        position = opening + 1
+
+
+def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
+                   colour: int = 4274264319) -> dict[str, Any]:
+    """The envelope every shortcut shares."""
+    return {
+        "WFWorkflowClientVersion": CLIENT_VERSION,
+        "WFWorkflowClientRelease": CLIENT_RELEASE,
+        "WFWorkflowMinimumClientVersion": MINIMUM_CLIENT_VERSION,
+        "WFWorkflowMinimumClientVersionString": str(MINIMUM_CLIENT_VERSION),
+        "WFWorkflowIcon": {
+            "WFWorkflowIconStartColor": colour,
+            "WFWorkflowIconGlyphNumber": glyph,
+        },
+        "WFWorkflowImportQuestions": [],
+        "WFWorkflowTypes": ["NCWidget", "WatchKit"],
+        "WFWorkflowInputContentItemClasses": INPUT_CLASSES,
+        "WFWorkflowActions": actions,
+    }
+
+
+def plist_bytes(content: dict[str, Any]) -> bytes:
+    """The .shortcut file, as an XML plist.
+
+    Apple takes binary plists too; XML reads back by eye, which helps
+    when a shortcut is refused without explanation.
+    """
+    return plistlib.dumps(content, fmt=plistlib.FMT_XML, sort_keys=False)

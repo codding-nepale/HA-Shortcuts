@@ -1,0 +1,31 @@
+{
+  "title": "Atalhos do iOS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurar Atalhos do iOS",
+        "description": "O Home Assistant vai criar o seu próprio certificado de assinatura. Depois instala-o no iPhone a partir do painel Atalhos do iOS: enquanto não for fidedigno, o iOS recusa todos os atalhos."
+      }
+    },
+    "abort": {
+      "already_configured": "Atalhos do iOS já está configurado."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Obter uma ligação de transferência",
+      "description": "Cria e assina o atalho e devolve uma ligação que o iPhone pode abrir durante alguns minutos.",
+      "fields": {
+        "shortcut": {
+          "name": "Atalho",
+          "description": "Nome ou identificador do atalho."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Obter a ligação do certificado",
+      "description": "Devolve uma ligação para o perfil de configuração que instala o certificado de assinatura num iPhone.",
+      "fields": {}
+    }
+  }
+}

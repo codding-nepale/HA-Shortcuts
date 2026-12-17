@@ -1,0 +1,31 @@
+{
+  "title": "iOS-opdrachten",
+  "config": {
+    "step": {
+      "user": {
+        "title": "iOS-opdrachten instellen",
+        "description": "Home Assistant maakt een eigen ondertekeningscertificaat. Je installeert het daarna op je iPhone via het paneel iOS-opdrachten: zolang het niet vertrouwd is, weigert iOS elke opdracht."
+      }
+    },
+    "abort": {
+      "already_configured": "iOS-opdrachten is al ingesteld."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Downloadlink ophalen",
+      "description": "Bouwt en ondertekent de opdracht en geeft een link terug die de iPhone een paar minuten kan openen.",
+      "fields": {
+        "shortcut": {
+          "name": "Opdracht",
+          "description": "Naam of identificatie van de opdracht."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Certificaatlink ophalen",
+      "description": "Geeft een link naar het configuratieprofiel dat het ondertekeningscertificaat op een iPhone installeert.",
+      "fields": {}
+    }
+  }
+}

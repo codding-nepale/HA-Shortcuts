@@ -1,0 +1,7 @@
+# Upstream's test fixtures are not in the repository, so they must not
+# be in the build context either: a build that works here only because
+# of files nobody else has is a build that works only here.
+src/lib/libshortcutsign/tests/
+
+# Nothing else from the working tree belongs in the image.
+*.log

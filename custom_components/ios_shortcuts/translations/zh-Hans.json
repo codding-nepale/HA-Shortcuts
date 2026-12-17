@@ -1,0 +1,31 @@
+{
+  "title": "iOS 快捷指令",
+  "config": {
+    "step": {
+      "user": {
+        "title": "设置 iOS 快捷指令",
+        "description": "Home Assistant 将创建自己的签名证书。随后你可以在「iOS 快捷指令」面板中把它安装到 iPhone 上：在它被信任之前，iOS 会拒绝所有快捷指令。"
+      }
+    },
+    "abort": {
+      "already_configured": "iOS 快捷指令已配置。"
+    }
+  },
+  "services": {
+    "link": {
+      "name": "获取下载链接",
+      "description": "构建并签名该快捷指令，然后返回一个 iPhone 可在数分钟内打开的链接。",
+      "fields": {
+        "shortcut": {
+          "name": "快捷指令",
+          "description": "快捷指令的名称或标识符。"
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "获取证书链接",
+      "description": "返回配置描述文件的链接，用于在 iPhone 上安装签名证书。",
+      "fields": {}
+    }
+  }
+}

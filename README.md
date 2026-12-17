@@ -1,0 +1,217 @@
+# iOS Shortcuts — Home Assistant integration
+
+Build **signed iOS shortcuts** from Home Assistant, install them on
+your iPhone, and run them by voice — including the ones that **ask
+Siri for a value first**.
+
+> "Hey Siri, lower the blind."
+> — "By how much?"
+> — "Thirty percent."
+
+The shortcut then calls your Home Assistant action with that answer
+slotted into the payload. No token on the phone, no webhook, no
+copy-and-paste JSON.
+
+## How it works, in one paragraph
+
+A shortcut built here does not make an HTTP request. It calls the
+**Home Assistant Companion app's own "Perform action" intent**, so the
+app — already signed in on that phone — talks to your server. Any
+value the shortcut needs is collected first by Apple's "Ask for Input"
+action, which is what lets Siri ask the question out loud. Home
+Assistant builds the file, **signs it with a certificate it generated
+itself**, and hands it over through a link that expires in minutes.
+
+## What it does not do
+
+Worth knowing before you install it:
+
+- **It cannot list the shortcuts already on your iPhone.** iOS gives no
+  API for that, to anyone. The panel lists what *this server* built.
+- **It cannot delete a shortcut from the phone.** Removing a recipe here
+  stops it being offered; the copy on the phone has to be deleted there.
+- **It cannot finish the certificate install for you.** Two taps are
+  Apple's, and no profile can skip them. See below.
+
+## Install
+
+### Through HACS
+
+Add this repository as a custom repository (type: *Integration*),
+install it, restart Home Assistant, then add **iOS Shortcuts** from
+*Settings → Devices & services*.
+
+### By hand
+
+Copy `custom_components/ios_shortcuts/` into your
+`config/custom_components/` directory and restart.
+
+Setting it up generates this server's signing identity — a private key
+and two certificates — under `config/.ios_shortcuts/`. The key never
+leaves the server. Only the certificate does, and a certificate is
+public by nature.
+
+## First run: the certificate
+
+iOS refuses a shortcut whose signature it cannot check, so **nothing
+else in the panel works until this is done**. The panel stays locked,
+on purpose: every button it could offer would fail.
+
+1. Open the **iOS Shortcuts** panel **on the iPhone**. The *Install the
+   certificate* button only appears there — on a computer it would
+   download a profile the machine cannot use, so the panel shows a link
+   and a QR code to carry it across instead.
+2. Tap it. iOS downloads a configuration profile.
+3. **Settings → General → VPN & Device Management** → install the
+   profile.
+4. **Settings → General → About → Certificate Trust Settings** → switch
+   it on.
+
+Step 4 is not optional and cannot be automated: Apple deliberately
+requires a human to grant full trust to a root certificate that did not
+come from a device management server. Once it is done, come back and
+press **I installed and trusted it**.
+
+That answer is kept on the server. If you reset the phone, press *Mark
+as not installed* and the panel locks again.
+
+## Building a shortcut
+
+In the panel: **New shortcut**.
+
+| Field | What goes in it |
+| --- | --- |
+| Name | What you will say to Siri, and what the tile reads |
+| Action | A Home Assistant action, `domain.service` |
+| Action data | The JSON payload, with `{placeholder}` where an answer goes |
+| Questions | One per placeholder: what Siri asks, and whether the answer is a number or text |
+
+A worked example — lowering a blind by a chosen amount:
+
+- **Name**: `Lower the blind`
+- **Action**: `cover.set_cover_position`
+- **Action data**:
+  ```json
+  {"entity_id": "cover.living_room", "position": {amount}}
+  ```
+- **Question**: placeholder `amount`, wording *By how much?*, type
+  *Number*
+
+Press **Create**, then **Install on iPhone**. On the phone the link
+opens the Shortcuts app directly; on a computer you get a QR code to
+point the phone's camera at. The link is good for fifteen minutes.
+
+The payload is checked before anything is built: it has to be valid
+JSON once the answers are substituted, and every `{placeholder}` has to
+have a question. A refusal you can read here beats a shortcut that
+fails silently on the phone.
+
+## From automations and scripts
+
+Two actions, both returning a response:
+
+```yaml
+action: ios_shortcuts.link
+data:
+  shortcut: Lower the blind
+response_variable: result
+```
+
+`result.link` is a signed, short-lived URL to the built and signed
+file. `ios_shortcuts.certificate_link` returns the same thing for the
+certificate profile — handy for sending it to a phone by notification
+rather than reading a URL off a screen.
+
+Both are useful with the companion app's notification action:
+
+```yaml
+action: notify.mobile_app_iphone
+data:
+  message: "Tap to install"
+  data:
+    url: "{{ result.link }}"
+```
+
+## HTTP endpoints
+
+All of them live under `/api/ios_shortcuts/` and want an administrator,
+except where noted.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `status` | Certificate state, identity state, which signer binary runs here |
+| `POST` | `status` | Records whether the certificate is trusted |
+| `GET` | `definitions` | The stored recipes |
+| `POST` | `definitions` | Creates one |
+| `PUT` | `definitions/{id}` | Replaces one |
+| `DELETE` | `definitions/{id}` | Removes one |
+| `GET` | `preview/{id}` | The plist that would be sent, in the clear |
+| `GET` | `file/{id}` | The signed `.shortcut` — reached by signed link |
+| `GET` | `profile` | The certificate profile — reached by signed link |
+
+The last two are what the phone opens. Safari carries no Home Assistant
+token, so they are reached through a link Home Assistant signed itself;
+the signature is checked before the request ever arrives here.
+
+## The signing binaries
+
+**Nothing to compile, nothing to install.** The integration ships a
+small static signer for every architecture Home Assistant runs on —
+`amd64`, `aarch64`, `armv7`, `armhf`, `i386` — and picks the right one
+at runtime by trying them: the machine name sets the order, each
+candidate is asked for its version, and the first that answers is kept.
+There is no setting for it, and nothing to tell it about your hardware.
+
+If you would rather run binaries you built yourself — a reasonable
+thing to want from a program that signs files on your behalf — the
+whole chain is in this repository and the build is short:
+
+```bash
+./tools/build-signer/build-all.sh            # all five
+./tools/build-signer/build-all.sh aarch64    # or just one
+```
+
+It needs Docker, and QEMU for the architectures that are not your own:
+
+```bash
+docker run --privileged --rm tonistiigi/binfmt --install all
+```
+
+The script writes straight into `custom_components/ios_shortcuts/bin/`,
+named `shortcut-sign-<architecture>`. Replacing a binary is exactly
+that — drop the file in under that name, make it executable, restart
+Home Assistant. Nothing else refers to it.
+
+`tools/build-signer/src/` holds the signer's source, exactly as
+compiled: the Dockerfile copies it rather than fetching anything, so
+what you read is what runs. `tools/build-signer/SOURCES.md` records
+where every line of it came from, which commits are pinned, and the one
+32-bit fix the build applies in the open.
+
+That is what makes the check worth running: building here twice gives
+**byte-identical binaries**. `custom_components/ios_shortcuts/bin/SHA256SUMS`
+holds what this repository shipped, so:
+
+```bash
+cd custom_components/ios_shortcuts/bin && sha256sum -c SHA256SUMS
+```
+
+after your own rebuild says, in one line, whether the file you were
+given came from the source beside it and nothing else.
+
+There is **no CI in this repository**. The binaries are built here,
+committed here, and documented here.
+
+## Credits and licences
+
+- The signer is [shortcut-sign](https://github.com/0xilis/shortcut-sign)
+  by Snoolie K / 0xilis, with libshortcutsign, libNeoAppleArchive, lzfse
+  and libzbitmap — all MIT.
+- [libplist](https://github.com/libimobiledevice/libplist), LGPL-2.1,
+  built from a pinned commit.
+- The idea of generating `.shortcut` files from a server comes from
+  [johnpc/shortcuts](https://github.com/johnpc/shortcuts); none of its
+  code is used here.
+- Apple, iOS, iPhone, Siri and Shortcuts are trademarks of Apple Inc.
+  This project is not affiliated with Apple. The icon is an original
+  drawing, not Apple's artwork.

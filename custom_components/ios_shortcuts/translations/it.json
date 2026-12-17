@@ -1,0 +1,31 @@
+{
+  "title": "Comandi rapidi iOS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configura Comandi rapidi iOS",
+        "description": "Home Assistant creerà il proprio certificato di firma. Lo installerai poi sull'iPhone dal pannello Comandi rapidi iOS: finché non è considerato attendibile, iOS rifiuta ogni comando rapido."
+      }
+    },
+    "abort": {
+      "already_configured": "Comandi rapidi iOS è già configurato."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Ottieni un link di download",
+      "description": "Crea e firma il comando rapido, poi restituisce un link che l'iPhone può aprire per qualche minuto.",
+      "fields": {
+        "shortcut": {
+          "name": "Comando rapido",
+          "description": "Nome o identificatore del comando rapido."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Ottieni il link del certificato",
+      "description": "Restituisce un link al profilo di configurazione che installa il certificato di firma su un iPhone.",
+      "fields": {}
+    }
+  }
+}

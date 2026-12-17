@@ -1,0 +1,31 @@
+{
+  "title": "Skróty iOS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Skonfiguruj Skróty iOS",
+        "description": "Home Assistant utworzy własny certyfikat podpisujący. Następnie zainstalujesz go na iPhonie z panelu Skróty iOS: dopóki nie zostanie zaufany, iOS odrzuca każdy skrót."
+      }
+    },
+    "abort": {
+      "already_configured": "Skróty iOS są już skonfigurowane."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Pobierz link do pobrania",
+      "description": "Tworzy i podpisuje skrót, a następnie zwraca link, który iPhone może otworzyć przez kilka minut.",
+      "fields": {
+        "shortcut": {
+          "name": "Skrót",
+          "description": "Nazwa lub identyfikator skrótu."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Pobierz link do certyfikatu",
+      "description": "Zwraca link do profilu konfiguracji, który instaluje certyfikat podpisujący na iPhonie.",
+      "fields": {}
+    }
+  }
+}

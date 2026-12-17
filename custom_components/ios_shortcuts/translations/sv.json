@@ -1,0 +1,31 @@
+{
+  "title": "iOS-genvägar",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Konfigurera iOS-genvägar",
+        "description": "Home Assistant skapar ett eget signeringscertifikat. Du installerar det sedan på din iPhone från panelen iOS-genvägar: tills det är betrott avvisar iOS alla genvägar."
+      }
+    },
+    "abort": {
+      "already_configured": "iOS-genvägar är redan konfigurerat."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Hämta en nedladdningslänk",
+      "description": "Bygger och signerar genvägen och returnerar en länk som iPhone kan öppna i några minuter.",
+      "fields": {
+        "shortcut": {
+          "name": "Genväg",
+          "description": "Genvägens namn eller id."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Hämta certifikatlänken",
+      "description": "Returnerar en länk till konfigurationsprofilen som installerar signeringscertifikatet på en iPhone.",
+      "fields": {}
+    }
+  }
+}

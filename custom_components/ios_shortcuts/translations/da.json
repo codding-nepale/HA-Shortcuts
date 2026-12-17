@@ -1,0 +1,31 @@
+{
+  "title": "iOS-genveje",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Konfigurer iOS-genveje",
+        "description": "Home Assistant opretter sit eget signeringscertifikat. Du installerer det derefter på din iPhone fra panelet iOS-genveje: indtil det er betroet, afviser iOS alle genveje."
+      }
+    },
+    "abort": {
+      "already_configured": "iOS-genveje er allerede konfigureret."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Hent et downloadlink",
+      "description": "Bygger og signerer genvejen og returnerer et link, som iPhonen kan åbne i et par minutter.",
+      "fields": {
+        "shortcut": {
+          "name": "Genvej",
+          "description": "Genvejens navn eller id."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Hent certifikatlinket",
+      "description": "Returnerer et link til konfigurationsprofilen, der installerer signeringscertifikatet på en iPhone.",
+      "fields": {}
+    }
+  }
+}

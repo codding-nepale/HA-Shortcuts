@@ -1,0 +1,10 @@
+link:
+  fields:
+    shortcut:
+      required: true
+      example: Lower the blind
+      selector:
+        text:
+
+certificate_link:
+  fields: {}

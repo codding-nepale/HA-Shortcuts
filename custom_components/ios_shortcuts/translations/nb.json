@@ -1,0 +1,31 @@
+{
+  "title": "iOS-snarveier",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sett opp iOS-snarveier",
+        "description": "Home Assistant lager sitt eget signeringssertifikat. Du installerer det deretter på iPhonen fra panelet iOS-snarveier: inntil det er betrodd, avviser iOS alle snarveier."
+      }
+    },
+    "abort": {
+      "already_configured": "iOS-snarveier er allerede satt opp."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Hent en nedlastingslenke",
+      "description": "Bygger og signerer snarveien, og returnerer en lenke som iPhonen kan åpne i noen minutter.",
+      "fields": {
+        "shortcut": {
+          "name": "Snarvei",
+          "description": "Snarveiens navn eller id."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Hent sertifikatlenken",
+      "description": "Returnerer en lenke til konfigurasjonsprofilen som installerer signeringssertifikatet på en iPhone.",
+      "fields": {}
+    }
+  }
+}

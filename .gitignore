@@ -1,0 +1,23 @@
+# Working notes, not part of the integration.
+PLAN.md
+
+# Shortcuts built while testing.
+output/
+*.shortcut
+
+# Signing material. A private key has no business in a repository.
+*.dat
+auth.plist
+*.cer
+
+# The upstream project, kept locally for reference only.
+reference/
+
+# Upstream's own test fixtures, which the build never touches. Two of
+# them are private keys — test ones, but a repository full of files
+# named "private" is a repository nobody can scan for real mistakes.
+tools/build-signer/src/lib/libshortcutsign/tests/
+
+__pycache__/
+*.py[cod]
+.venv/

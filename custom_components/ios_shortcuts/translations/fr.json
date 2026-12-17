@@ -1,0 +1,31 @@
+{
+  "title": "Raccourcis iOS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurer Raccourcis iOS",
+        "description": "Home Assistant va créer son propre certificat de signature. Vous l'installerez ensuite sur votre iPhone depuis le panneau Raccourcis iOS : tant qu'il n'est pas approuvé, iOS refuse tous les raccourcis."
+      }
+    },
+    "abort": {
+      "already_configured": "Raccourcis iOS est déjà configuré."
+    }
+  },
+  "services": {
+    "link": {
+      "name": "Obtenir un lien de téléchargement",
+      "description": "Fabrique et signe le raccourci, puis renvoie un lien que l'iPhone peut ouvrir pendant quelques minutes.",
+      "fields": {
+        "shortcut": {
+          "name": "Raccourci",
+          "description": "Nom ou identifiant du raccourci."
+        }
+      }
+    },
+    "certificate_link": {
+      "name": "Obtenir le lien du certificat",
+      "description": "Renvoie un lien vers le profil de configuration qui installe le certificat de signature sur un iPhone.",
+      "fields": {}
+    }
+  }
+}
