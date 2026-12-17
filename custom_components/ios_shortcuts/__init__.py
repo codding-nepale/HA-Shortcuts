@@ -85,7 +85,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             ) from error
 
         try:
-            return get_url(hass) + signed
+            # The external address first. A phone is not reliably on
+            # the house network — and when it is, the external address
+            # still works, while the internal one fails the moment the
+            # user steps outside.
+            return get_url(hass, prefer_external=True) + signed
         except NoURLAvailableError as error:
             raise ServiceValidationError(
                 "This server has no URL the phone could reach. Set one in "
