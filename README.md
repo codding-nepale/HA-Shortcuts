@@ -64,7 +64,11 @@ Then, in every case:
 1. Restart Home Assistant.
 2. *Settings → Devices & services → Add integration* → **iOS
    Shortcuts**. There is nothing to fill in.
-3. Open the **iOS Shortcuts** panel that appears in the sidebar, and go
+3. Install the **Home Assistant companion app** on the iPhone and sign
+   in, if it is not there already. It is what tells this integration
+   which phone is which, under the name you gave it; without it the
+   panel has nothing to work with and says so.
+4. Open the **iOS Shortcuts** panel that appears in the sidebar, and go
    through the certificate once — next section.
 
 Setting it up generates this server's signing identity — a private key
@@ -78,21 +82,22 @@ iOS refuses a shortcut whose signature it cannot check, so **nothing
 else in the panel works until this is done**. The panel stays locked,
 on purpose: every button it could offer would fail.
 
-1. Open the **iOS Shortcuts** panel **on the iPhone** — the Home
-   Assistant app is fine. The *Install the certificate* button only
-   appears there; on a computer the panel shows a link and a QR code to
-   carry it across instead, since a profile is no use to the machine.
-2. Tap it. The app's own browser opens on a short page that downloads
-   the profile for you — tap **Allow** when iOS asks. You stay in the
-   app. (That browser is a real Safari view, which can install a
-   profile; the app's *web view*, where the panel itself runs, cannot.
-   Should iOS refuse it there, the page and the panel both offer
-   **Open in Safari**.)
+1. Open the **iOS Shortcuts** panel **on the iPhone**, from the Home
+   Assistant app. The *Install the certificate* button only appears
+   there; on a computer the panel shows a link and a QR code to carry
+   it across instead, since a profile is no use to the machine.
+2. Tap it. One tap, one page: the profile downloads — tap **Allow**
+   when iOS asks. (It leaves the app for a moment, because iOS installs
+   a profile from Safari and nowhere else. If a list of browsers
+   appears, choose Safari.)
 3. **Settings → Profile Downloaded**, near the top → **Install**.
 4. **Settings → General → About → Certificate Trust Settings** → switch
    it on.
-5. Press **Back to Home Assistant** on the page. The panel notices by
-   itself and unlocks — see below.
+5. Come back to the panel. It notices by itself and unlocks — see
+   below.
+
+The three steps are written on the card itself, so there is nothing to
+remember while walking through Settings.
 
 Steps 3 and 4 are Apple's, not ours, and cannot be automated by
 anybody: iOS deliberately requires a human to grant full trust to a
@@ -123,17 +128,26 @@ installed and trusted it**.
 > To switch over, press *Mark as not installed*, restart Home
 > Assistant, and install the new profile. Nothing forces you to.
 
-### Devices
+### Which phone
 
-Trust belongs to the phone — a certificate approved on one iPhone means
-nothing on the next — so the panel keeps one row per phone, saying
-which is trusted, how that was established, and when. A phone that
-opens the panel records itself; **Add a device** gives you the same
-install link with a QR code, to carry across to another one.
+Trust belongs to the phone: a certificate approved on one iPhone means
+nothing on the next. So everything on the page — the install button,
+the trust check, the state line — is about **one** phone, named in the
+small picker at the top right. With a single iPhone in the house there
+is nothing to choose and the picker is just its name; with more, pick
+one and the page follows. A ✓ means that phone is ready, a • that it
+is not.
 
-*Forget* drops a row. *Mark as not installed* on the green banner
-clears the lot and locks the panel again — for a phone that was reset,
-that is the honest answer.
+The phones themselves are Home Assistant's, not ours: they are the
+Apple devices the companion app registered, under the name you gave
+them — *Dad's iPhone*, not *iPhone*. Nothing is invented here and
+there is no list to curate. Rename one in Home Assistant and the picker
+follows; remove the app from a phone and it leaves.
+
+*No longer trusted* on the green banner says that this phone has lost
+the certificate — after a reset, say — and sends you back through the
+profile. On an installation with no registered phone at all, the same
+button clears the whole-house answer instead.
 
 ## Building a shortcut
 
@@ -222,12 +236,10 @@ except where noted.
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `status` | Certificate state, identity state, the known devices, which signer binary runs here |
+| `GET` | `status` | Certificate state, identity state, the registered phones, which signer binary runs here |
 | `POST` | `status` | Records whether the certificate is trusted, for the whole house |
-| `GET` | `devices` | The phones this installation knows |
-| `POST` | `devices` | Records one |
-| `PUT` | `devices/{id}` | Sets whether that phone trusts the root |
-| `DELETE` | `devices/{id}` | Forgets it |
+| `GET` | `devices` | The Apple devices the companion app registered, with what is known about each |
+| `PUT` | `devices/{id}` | Sets whether that phone trusts the root; refuses an id that is not one of them |
 | `GET` | `definitions` | The stored recipes |
 | `POST` | `definitions` | Creates one |
 | `PUT` | `definitions/{id}` | Replaces one |

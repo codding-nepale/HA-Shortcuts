@@ -172,6 +172,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = ShortcutStore(hass)
     await store.load()
 
+    # Phones used to be invented here, one per browser that showed up.
+    # They belong to Home Assistant's registry, where the Home
+    # Assistant app put them under the name their owner gave them, so
+    # whatever was learned about the invented ones moves across.
+    await store.adopt([one["id"] for one in api.phones(hass)])
+
     # Minting a key and three certificates blocks for a moment; the
     # event loop should not be the one waiting.
     #

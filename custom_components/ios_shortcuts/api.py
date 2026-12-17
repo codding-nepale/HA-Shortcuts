@@ -45,8 +45,18 @@ from .store import (
     BY_CHECK, BY_HAND, Definition, InvalidDefinition, ShortcutStore,
 )
 
-# A device identifier, as this integration mints them.
+# A device identifier, as Home Assistant's registry mints them.
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
+
+# The integration the Home Assistant app registers itself under. A
+# phone that is not in there is a phone this cannot reach, which is
+# why the panel sends people to install the app first.
+APP_DOMAIN = "mobile_app"
+
+# What an Apple device calls itself to that registration. The model
+# is the fallback for a registration that left the maker out.
+APPLE = "Apple"
+APPLE_MODELS = ("iPhone", "iPad", "iPod")
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,6 +122,54 @@ def _json_body(raw: Any) -> dict[str, Any]:
     return raw
 
 
+def phones(hass: HomeAssistant) -> list[dict[str, str]]:
+    """The Apple devices the Home Assistant app has registered here.
+
+    Taken from Home Assistant's own device registry rather than kept
+    in a list of our own. The app put them there, under the name the
+    phone actually carries — "Dad's iPhone" and not "iPhone" —
+    and a phone that is missing from it is a phone with no app on it,
+    which is the one thing worth saying to its owner.
+    """
+    from homeassistant.helpers import device_registry
+
+    found = []
+    for entry in device_registry.async_get(hass).devices.values():
+        if not any(domain == APP_DOMAIN for domain, _ in entry.identifiers):
+            continue
+        model = entry.model or ""
+        if entry.manufacturer != APPLE and not model.startswith(APPLE_MODELS):
+            continue
+        found.append({
+            # The name its owner gave it in Home Assistant wins over
+            # the one the phone announced, because that is the name
+            # they will be looking for.
+            "id": entry.id,
+            "name": entry.name_by_user or entry.name or model or "iPhone",
+            "model": model,
+        })
+    found.sort(key=lambda one: one["name"].lower())
+    return found
+
+
+def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
+    """Each phone, with whatever is remembered about it."""
+    rows = []
+    for phone in phones(hass):
+        device = store.device(phone["id"])
+        rows.append({
+            **phone,
+            "trusted": bool(device and device.trusted),
+            "trusted_at": device.trusted_at if device else "",
+            "how": device.how if device else "",
+            "profile_at": device.profile_at if device else "",
+        })
+    # The ones that are ready first: on a phone, that is the one the
+    # panel should be defaulting to.
+    rows.sort(key=lambda one: (not one["trusted"], one["name"].lower()))
+    return rows
+
+
 def to_shortcut(definition: Definition) -> builder.Shortcut:
     """Turn a stored recipe into a shortcut to build."""
     return builder.Shortcut(
@@ -169,7 +227,7 @@ class StatusView(HomeAssistantView):
             "signer_error": signer_error,
             "profile_url": URL_PROFILE,
             "shortcuts": len(store.all()),
-            "devices": [d.to_dict() for d in store.devices()],
+            "devices": _merged(request.app[KEY_HASS], store),
             # Where the panel should knock to find out whether this
             # phone trusts the root. Absent when this installation
             # predates the check and cannot mint its certificate.
@@ -199,36 +257,20 @@ class StatusView(HomeAssistantView):
 
 
 class DeviceListView(HomeAssistantView):
-    """The phones: list them, or record one."""
+    """The phones the Home Assistant app has registered here."""
 
     url = URL_DEVICES
     name = f"api:{DOMAIN}:devices"
 
     async def get(self, request: web.Request) -> web.Response:
         _require_admin(request)
-        return self.json(
-            {"devices": [d.to_dict() for d in _store(request).devices()]})
-
-    async def post(self, request: web.Request) -> web.Response:
-        """Record the phone the panel is open on.
-
-        Trust belongs to a device, so a device has to exist before
-        there is anywhere to put it.
-        """
-        _require_admin(request)
-        try:
-            body = _json_body(await request.json())
-            device = await _store(request).remember_device(
-                str(body.get("name", "")),
-                request.headers.get("User-Agent", ""),
-            )
-        except (ValueError, InvalidDefinition) as error:
-            return self.json({"error": str(error)}, status_code=400)
-        return self.json(device.to_dict(), status_code=201)
+        return self.json({
+            "devices": _merged(request.app[KEY_HASS], _store(request)),
+        })
 
 
 class DeviceItemView(HomeAssistantView):
-    """One phone: its trust, or its removal."""
+    """One phone, and whether it trusts the signing root."""
 
     url = f"{URL_DEVICES}/{{ident}}"
     name = f"api:{DOMAIN}:device"
@@ -240,20 +282,25 @@ class DeviceItemView(HomeAssistantView):
         except ValueError as error:
             return self.json({"error": str(error)}, status_code=400)
 
+        # Only a phone Home Assistant itself knows about. Anything
+        # else would be a row nobody can see and nobody can clear.
+        known = {one["id"]: one["name"] for one in phones(
+            request.app[KEY_HASS])}
+        if ident not in known:
+            return self.json(
+                {"error": "No such phone is registered here."},
+                status_code=404)
+
         trusted = bool(body.get("trusted"))
         # The caller says how it knows; only the two answers this
         # integration recognises are kept.
         how = BY_CHECK if body.get("how") == BY_CHECK else BY_HAND
-        device = await _store(request).set_device_trusted(ident, trusted, how)
-        if device is None:
-            return self.json({"error": "Unknown device."}, status_code=404)
+        try:
+            device = await _store(request).set_device_trusted(
+                ident, trusted, how, known[ident])
+        except InvalidDefinition as error:
+            return self.json({"error": str(error)}, status_code=400)
         return self.json(device.to_dict())
-
-    async def delete(self, request: web.Request, ident: str) -> web.Response:
-        _require_admin(request)
-        if not await _store(request).forget_device(ident):
-            return self.json({"error": "Unknown device."}, status_code=404)
-        return self.json({"removed": ident})
 
 
 class ListView(HomeAssistantView):
@@ -419,7 +466,10 @@ class InstallView(HomeAssistantView):
         # is established elsewhere, by the check.
         device_id = request.query.get("device", "")
         if DEVICE_PATTERN.match(device_id):
-            await _store(request).mark_profile_sent(device_id)
+            named = {one["id"]: one["name"] for one in phones(hass)}
+            if device_id in named:
+                await _store(request).mark_profile_sent(
+                    device_id, named[device_id])
 
         try:
             profile_url = async_sign_path(

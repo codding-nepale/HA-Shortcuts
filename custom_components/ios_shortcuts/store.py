@@ -42,7 +42,6 @@ MAX_QUESTIONS = 10
 # Phones, not a fleet. The limit is there so that a loop somewhere
 # cannot quietly fill the storage file with them.
 MAX_DEVICES = 25
-MAX_AGENT = 200
 
 # How a device came to be trusted: the check answered, or someone
 # said so.
@@ -56,16 +55,22 @@ class InvalidDefinition(Exception):
 
 @dataclass
 class Device:
-    """A phone this installation knows about.
+    """What this integration remembers about one phone.
 
-    Trust is held per device because that is how iOS holds it: a
-    certificate approved on one phone means nothing on the next one.
+    Only what it learned itself: whether the profile went out, whether
+    the root is trusted, and how that was established. The phone's
+    name, model and very existence belong to Home Assistant's own
+    device registry, where the Home Assistant app put them — there is
+    no second list of phones here to drift out of step with it.
+
+    Trust is held per phone because that is how iOS holds it: a
+    certificate approved on one means nothing on the next.
     """
 
-    name: str
-    agent: str = ""
-    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
-    added: str = ""
+    id: str
+    # The last name seen, kept only so a record whose phone has left
+    # the registry can still be named in a log line.
+    name: str = ""
     profile_at: str = ""
     trusted_at: str = ""
     how: str = ""
@@ -77,10 +82,8 @@ class Device:
     @staticmethod
     def from_dict(raw: dict[str, Any]) -> "Device":
         return Device(
-            name=_clean(raw.get("name"), MAX_NAME) or "iPhone",
-            agent=_clean(raw.get("agent"), MAX_AGENT),
-            id=str(raw.get("id") or uuid.uuid4().hex[:12])[:32],
-            added=str(raw.get("added", "")),
+            id=str(raw.get("id", ""))[:32],
+            name=_clean(raw.get("name"), MAX_NAME),
             profile_at=str(raw.get("profile_at", "")),
             trusted_at=str(raw.get("trusted_at", "")),
             how=str(raw.get("how", "")),
@@ -262,7 +265,7 @@ class ShortcutStore:
         }
         devices = [
             Device.from_dict(d) for d in data.get("devices", [])
-            if isinstance(d, dict)
+            if isinstance(d, dict) and d.get("id")
         ][:MAX_DEVICES]
         self._devices = {d.id: d for d in devices}
         # Installations that predate the device list kept one flag for
@@ -288,66 +291,66 @@ class ShortcutStore:
     def device(self, ident: str) -> Device | None:
         return self._devices.get(ident)
 
-    async def remember_device(self, name: str, agent: str = "") -> Device:
-        """Record a phone, or recognise one already known.
+    def _record(self, ident: str, name: str = "") -> Device:
+        """The record for a phone, made on the spot if there is none.
 
-        Recognising it goes by name *and* by the browser it announced,
-        and never lands on a phone that already trusts the root. Two
-        iPhones announce themselves identically, and letting the
-        second adopt the first one's record would hand it a trust it
-        has not earned — the panel would unlock, and every shortcut it
-        then offered would be refused on import. Where that could
-        happen a fresh record is made, and the name counted up so the
-        two can be told apart.
+        Which phones exist is Home Assistant's business, not this
+        file's: a record appears here the first time there is
+        something to remember about one.
         """
-        name = _clean(name, MAX_NAME) or "iPhone"
-        agent = _clean(agent, MAX_AGENT)
-        for existing in self._devices.values():
-            if (existing.name.lower() == name.lower()
-                    and existing.agent == agent
-                    and not existing.trusted):
-                return existing
-        if len(self._devices) >= MAX_DEVICES:
-            raise InvalidDefinition(
-                f"This installation already knows {MAX_DEVICES} devices.")
-
-        taken = {d.name.lower() for d in self._devices.values()}
-        if name.lower() in taken:
-            for counter in range(2, MAX_DEVICES + 2):
-                if f"{name} {counter}".lower() not in taken:
-                    name = f"{name} {counter}"
-                    break
-
-        device = Device(name=name, agent=agent, added=_now())
-        self._devices[device.id] = device
-        await self._save()
-        return device
-
-    async def forget_device(self, ident: str) -> bool:
-        if self._devices.pop(ident, None) is None:
-            return False
-        await self._save()
-        return True
-
-    async def mark_profile_sent(self, ident: str) -> None:
         device = self._devices.get(ident)
         if device is None:
+            if len(self._devices) >= MAX_DEVICES:
+                raise InvalidDefinition(
+                    f"This installation already knows {MAX_DEVICES} phones.")
+            device = Device(id=ident)
+            self._devices[ident] = device
+        if name:
+            device.name = _clean(name, MAX_NAME)
+        return device
+
+    async def adopt(self, known: list[str]) -> None:
+        """Move what was learned onto the phones the registry names.
+
+        Before this, the panel invented an identifier of its own for
+        each browser it met. Those say nothing about which phone is
+        which, so they go — but the trust they carry was earned, and
+        throwing it away would lock someone out for no reason. Where
+        exactly one registry phone has no record yet, it inherits;
+        otherwise the old whole-house flag takes the strain.
+        """
+        stale = [d for d in self._devices.values() if d.id not in known]
+        if not stale:
             return
-        device.profile_at = _now()
+
+        free = [one for one in known if one not in self._devices]
+        for device in stale:
+            del self._devices[device.id]
+            if not device.trusted:
+                continue
+            if len(free) == 1:
+                heir = free.pop()
+                self._devices[heir] = Device(
+                    id=heir, name=device.name,
+                    profile_at=device.profile_at,
+                    trusted_at=device.trusted_at, how=device.how)
+            else:
+                self._certificate_installed = True
+        await self._save()
+
+    async def mark_profile_sent(self, ident: str, name: str = "") -> None:
+        self._record(ident, name).profile_at = _now()
         await self._save()
 
     async def set_device_trusted(self, ident: str, trusted: bool,
-                                 how: str = BY_HAND) -> Device | None:
+                                 how: str = BY_HAND,
+                                 name: str = "") -> Device:
         """Record that a phone does — or no longer does — trust the root.
 
         Reversible on purpose: a phone that was reset has lost the
         certificate, and saying so has to be possible.
         """
-        device = self._devices.get(ident)
-        if device is None:
-            return None
-        if trusted == device.trusted and (not trusted or device.how == how):
-            return device
+        device = self._record(ident, name)
         device.trusted_at = _now() if trusted else ""
         device.how = how if trusted else ""
         await self._save()
