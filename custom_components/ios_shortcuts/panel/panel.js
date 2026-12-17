@@ -19,8 +19,32 @@
 // labels and no explanation. The version in our own address is the one
 // thing guaranteed to move with a release.
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "";
-const { translate } = await import(
-  `./translations.js${VERSION ? `?v=${encodeURIComponent(VERSION)}` : ""}`);
+const WORDING_URL =
+  `./translations.js${VERSION ? `?v=${encodeURIComponent(VERSION)}` : ""}`;
+
+// Fetched as an errand, and deliberately not waited for here.
+//
+// Home Assistant loads this file as <script type="module"> and builds
+// the panel the moment that script reports itself loaded. A module
+// that waits at its top level reports itself loaded *first* and
+// finishes afterwards — measured at seven milliseconds against the
+// rest. So the panel element gets created from a tag name nothing has
+// defined yet, and `hass` is assigned to it as an ordinary property.
+// The class arrives a moment later and the element is upgraded, but
+// that plain property now sits in front of the setter that draws
+// everything, and shadows it for the life of the page: no refresh, no
+// render, an empty shadow root on the panel's own dark background.
+//
+// A black screen, in other words, and no error anywhere to say why.
+// Hence: define the element straight away, read the wording after.
+let table = null;
+const WORDING = import(WORDING_URL).then(
+  (module) => { table = module.translate; },
+  // Left for the panel to say out loud rather than thrown into the
+  // console: every label falls back to its own key below, which is
+  // ugly, readable, and reportable.
+  () => {},
+);
 
 // iPhone and iPad report themselves plainly. Recent iPads claim to be
 // a Mac, so a Mac with a touch screen is counted too — Apple ships no
@@ -90,12 +114,13 @@ const ASK = "@@";
 // Such a key used to render as nothing whatsoever: labels, titles and
 // hints all blank, an interface nobody can read and nobody can report
 // either, since there is nothing on screen to quote. Showing the key
-// is ugly on purpose — it says where to look.
+// is ugly on purpose — it says where to look. The same goes for the
+// table not having arrived at all: every label reads as its own key,
+// which says "the wording did not load" far better than silence.
 function wording(language) {
-  const table = translate(language);
-  return new Proxy(table, {
-    get: (held, key) => (typeof key !== "string" || key in held
-      ? held[key]
+  return new Proxy(table ? table(language) : {}, {
+    get: (words, key) => (typeof key !== "string" || key in words
+      ? words[key]
       : `[${key}]`),
   });
 }
@@ -261,12 +286,20 @@ class IosShortcutsPanel extends HTMLElement {
   set hass(hass) {
     const first = this._hass === null;
     this._hass = hass;
-    this._words = wording(hass.language);
+    // Only once there is a table to read: before that this would
+    // replace the wording with a page of bracketed keys and leave it
+    // there, since nothing redraws on a later update.
+    if (table) this._words = wording(hass.language);
     if (first) this._refresh();
   }
 
   async _refresh() {
     this._error = "";
+    // The wording is a separate file and may still be in flight. It
+    // decides every label on the page, so it is worth the wait — and
+    // it resolves either way, so this cannot hang.
+    await WORDING;
+    this._words = wording(this._hass.language);
     try {
       this._status = await this._hass.callApi("GET", "ios_shortcuts/status");
       const list = await this._hass.callApi(
@@ -1521,7 +1554,32 @@ class IosShortcutsPanel extends HTMLElement {
 
   // --- rendering --------------------------------------------------------
 
+  /** Draws, and says so if it cannot.
+   *
+   *  The page is emptied before it is rebuilt, so anything thrown
+   *  halfway through would otherwise leave the panel showing nothing
+   *  at all on its own dark background — a black screen with the
+   *  reason hidden in a console the phone does not have. Here it goes
+   *  on the page instead, where it can be read out loud. */
   _render() {
+    try {
+      this._draw();
+    } catch (error) {
+      this.shadowRoot.append(this._node("div", {
+        className: "card",
+        children: [this._node("p", {
+          className: "error",
+          text: `${this._words.render_failed} ${this._message(error)}`,
+        })],
+      }));
+      // Said once more where a developer looks, and not thrown on:
+      // the caller is a refresh or a button, and neither has anywhere
+      // better to take it than the card just put on screen.
+      console.error("iOS Shortcuts panel failed to draw", error);
+    }
+  }
+
+  _draw() {
     const words = this._words;
     const root = this.shadowRoot;
     root.replaceChildren();

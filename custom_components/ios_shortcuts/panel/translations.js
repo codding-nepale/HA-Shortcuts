@@ -20,6 +20,23 @@ export const STRINGS = {
     "ru": "Команды iOS",
     "zh-Hans": "iOS 快捷指令"
   },
+  "render_failed": {
+    "en": "This page could not be drawn:",
+    "fr": "Cette page n'a pas pu s'afficher :",
+    "de": "Diese Seite konnte nicht dargestellt werden:",
+    "es": "No se ha podido dibujar esta página:",
+    "it": "Impossibile disegnare questa pagina:",
+    "nl": "Deze pagina kon niet worden getekend:",
+    "pt": "Não foi possível desenhar esta página:",
+    "pl": "Nie udało się narysować tej strony:",
+    "cs": "Tuto stránku se nepodařilo vykreslit:",
+    "sk": "Túto stránku sa nepodarilo vykresliť:",
+    "da": "Denne side kunne ikke tegnes:",
+    "nb": "Denne siden kunne ikke tegnes:",
+    "sv": "Den här sidan kunde inte ritas upp:",
+    "ru": "Не удалось отрисовать эту страницу:",
+    "zh-Hans": "无法绘制此页面："
+  },
   "locked_title": {
     "en": "Install the signing certificate first",
     "fr": "Installez d'abord le certificat de signature",
