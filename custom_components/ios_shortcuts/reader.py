@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import plistlib
 import re
+from collections import Counter
 from typing import Any
 
 from .builder import HA_APP, PERFORM_ACTION, sealed
@@ -53,6 +54,12 @@ MAX_QUESTIONS = 20
 
 # How much of an action's own name a refusal will quote back.
 MAX_SHOWN = 80
+
+# How many values inside a shortcut this will walk through before
+# deciding it is not a shortcut anybody wrote. A real one has a few
+# thousand; a file built to be hostile claims to have more than can
+# be counted.
+MAX_PIECES = 200_000
 
 
 class Unreadable(Exception):
@@ -174,9 +181,39 @@ NOTIFY_ACTION = "is.workflow.actions.notification"
 SPEAK_ACTION = "is.workflow.actions.speaktext"
 
 
-def _flat(value: Any) -> str:
-    """Everything in a structure as one string, for searching."""
-    return repr(value)
+def _tally(value: Any) -> Counter[str]:
+    """Every string inside a structure, and how often it turns up.
+
+    This used to be `repr()` of the whole thing, searched for the
+    identifier wanted. A binary property list stores each object
+    once and points at it from wherever it is needed, and the parser
+    hands back those same objects — so a file of a few hundred bytes
+    can describe a structure with more branches than there are
+    seconds in the age of the world. Printing it never finishes.
+    Nothing here needs it printed: it needs to know how many places
+    name a given identifier, which is a walk with a budget.
+    """
+    found: Counter[str] = Counter()
+    stack: list[Any] = [value]
+    seen = 1
+    while stack:
+        one = stack.pop()
+        if isinstance(one, str):
+            found[one] += 1
+            continue
+        if isinstance(one, dict):
+            inside: Any = (*one.keys(), *one.values())
+        elif isinstance(one, (list, tuple)):
+            inside = one
+        else:
+            continue
+        seen += len(inside)
+        if seen > MAX_PIECES:
+            raise Unreadable(
+                "That shortcut is built out of more pieces than this "
+                "will look through.")
+        stack.extend(inside)
+    return found
 
 
 def _only_words(value: Any) -> str | None:
@@ -205,12 +242,13 @@ def _only_words(value: Any) -> str | None:
 
 
 def _phone_step(identifier: str, parameters: dict[str, Any],
-                action: dict[str, Any], blob: str) -> dict[str, Any]:
+                action: dict[str, Any],
+                tally: Counter[str]) -> dict[str, Any]:
     """One of the iPhone's own actions, read as far as it can be."""
     held = str(parameters.get("UUID", ""))
     # An action whose output something else reads keeps its identity:
     # rewriting it would hand the reader a different action.
-    alone = not held or blob.count(held) <= 1
+    alone = not held or tally[held] <= 1
 
     if alone:
         if identifier == TEXT_ACTION:
@@ -263,7 +301,7 @@ def _number(value: Any) -> float | None:
 
 
 def _speech(first: dict[str, Any], second: dict[str, Any],
-            blob: str) -> dict[str, Any] | None:
+            tally: Counter[str]) -> dict[str, Any] | None:
     """One Speak Text step, out of the pair the phone stores it as.
 
     Apple's Speak Text has no text of its own: it says whatever the
@@ -288,10 +326,10 @@ def _speech(first: dict[str, Any], second: dict[str, Any],
     # depends on would leave that reader pointing at nothing.
     if not held or not _reads(spoken.get("WFInput"), held):
         return None
-    if blob.count(held) > 2:
+    if tally[held] > 2:
         return None
     mine = str(spoken.get("UUID", ""))
-    if mine and blob.count(mine) > 1:
+    if mine and tally[mine] > 1:
         return None
     text = _only_words(words.get("WFTextActionText"))
     if text is None:
@@ -318,13 +356,14 @@ def _speech(first: dict[str, Any], second: dict[str, Any],
             "data": data}
 
 
-def _fold(steps: list[dict[str, Any]], blob: str) -> list[dict[str, Any]]:
+def _fold(steps: list[dict[str, Any]],
+          tally: Counter[str]) -> list[dict[str, Any]]:
     """Put back together the steps the phone stores as several."""
     folded: list[dict[str, Any]] = []
     at = 0
     while at < len(steps):
         if at + 1 < len(steps):
-            together = _speech(steps[at], steps[at + 1], blob)
+            together = _speech(steps[at], steps[at + 1], tally)
             if together is not None:
                 folded.append(together)
                 at += 2
@@ -392,7 +431,7 @@ def read(source: bytes) -> dict[str, Any]:
     outdated = False
     # The whole file as one string, used only to ask whether an
     # action's identifier turns up anywhere but in that action.
-    spoken = _flat(plist)
+    tally = _tally(plist)
 
     for action in actions:
         if not isinstance(action, dict):
@@ -444,13 +483,14 @@ def read(source: bytes) -> dict[str, Any]:
             # being unfamiliar — a recipe that dropped an action would
             # delete it from the phone on the next install, and this
             # end not recognising something is no reason for that.
-            steps.append(_phone_step(identifier, parameters, action, spoken))
+            steps.append(
+                _phone_step(identifier, parameters, action, tally))
 
         if len(steps) > MAX_STEPS:
             raise Unreadable(
                 f"That shortcut does more than {MAX_STEPS} things.")
 
-    steps = _fold(steps, spoken)
+    steps = _fold(steps, tally)
 
     if not any(one.get("kind") == "call" for one in steps):
         raise Unreadable(
@@ -461,12 +501,14 @@ def read(source: bytes) -> dict[str, Any]:
     # unless something carried through untouched is reading it, which
     # this end cannot see into well enough to judge.
     used = [step.get("payload", "") for step in steps]
-    carried = [one for one in steps if one.get("kind") == "keep"]
+    # Counted once for the lot, not once per question: the walk is
+    # the expensive part, and the answer is the same every time.
+    inside = _tally([one["data"]["raw"]
+                     for one in steps if one.get("kind") == "keep"])
     questions = [
         one for one in questions
         if any("{" + one["name"] + "}" in payload for payload in used)
-        or (one["origin"] and any(
-            one["origin"] in _flat(step["data"]["raw"]) for step in carried))
+        or (one["origin"] and one["origin"] in inside)
     ]
     # The passes above search inside the actions carried through, so
     # they need them as structures. Only now are they packed down to
