@@ -297,11 +297,232 @@ const STYLE = `
   /* Each action is a card of its own inside the step that holds the
      list, so that what belongs to which is never in doubt. */
   .action { border: 1px solid var(--divider-color, #e0e0e0);
-            border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
-            background: var(--secondary-background-color, #fafafa); }
-  .action-title { font-weight: 600; overflow-wrap: anywhere; }
+            border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
+            background: var(--card-background-color, #fff);
+            border-left: 4px solid var(--kind-colour, var(--primary-color));
+            box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
+  .action-title { font-weight: 600; overflow-wrap: anywhere;
+            display: flex; align-items: center; gap: 8px; }
   .action .row button { padding: 6px 10px; }
+  /* The sort of thing a block is, at a glance — the way the
+     Shortcuts app colours its own. */
+  .pill { display: inline-flex; align-items: center; justify-content: center;
+          min-width: 26px; height: 26px; padding: 0 7px; border-radius: 8px;
+          font-size: .78rem; font-weight: 700; color: #fff;
+          background: var(--kind-colour, var(--primary-color)); }
+  .block-call   { --kind-colour: #03a9f4; }
+  .block-speak  { --kind-colour: #7e57c2; }
+  .block-text   { --kind-colour: #43a047; }
+  .block-wait   { --kind-colour: #fb8c00; }
+  .block-notify { --kind-colour: #e53935; }
+  .block-keep   { --kind-colour: #78909c; }
+  /* A setting of a carried action, laid out as a row so a long
+     list of them stays readable. */
+  .setting-row { display: grid; grid-template-columns: 1fr; gap: 4px;
+          padding: 8px 0; border-top: 1px solid var(--divider-color, #eee); }
+  .setting-row > label { font-size: .82rem; margin: 0;
+          color: var(--secondary-text-color); }
+  .fixed-value { font-size: .9rem; overflow-wrap: anywhere;
+          color: var(--primary-text-color); opacity: .75; }
+  .inline { display: flex; gap: 8px; align-items: flex-end; }
+  .inline > div { flex: 1; }
+  .inline > button { flex: 0 0 auto; }
 `;
+
+/* Apple writes a voice as an identifier, not a name:
+   "com.apple.voice.compact.fr-FR.Thomas", or
+   "com.apple.ttsbundle.gryphon-neural_marie_fr-FR_premium". Nobody
+   should have to read one. These pull out the three things that
+   matter — who, which language, and how good — so the list reads
+   like the one in Settings. */
+const QUALITY = ["premium", "enhanced", "neural", "compact", "default"];
+const ENGINE = ["siri", "gryphon", "voice", "ttsbundle", "speech",
+  "synthesis", "eloquence", "custom"];
+
+function voiceParts(identifier) {
+  const bare = String(identifier || "")
+    .replace(/^com\.apple\./, "");
+  const pieces = bare.split(/[._-]/).filter(Boolean);
+  let locale = "";
+  let quality = "";
+  const name = [];
+  for (const piece of pieces) {
+    if (/^[a-z]{2}$/i.test(piece) && !locale) continue;
+    if (/^[a-z]{2}-[A-Z]{2}$/.test(piece)) { locale = piece; continue; }
+    if (QUALITY.includes(piece.toLowerCase())) {
+      quality = piece.toLowerCase();
+      continue;
+    }
+    // Names of the engine, not of the voice: "Siri Voice 4" and
+    // "gryphon-neural_marie" are both just Marie to the person who
+    // picked her.
+    if (ENGINE.includes(piece.toLowerCase())) continue;
+    name.push(piece);
+  }
+  // "fr-FR" also turns up split in two by the separators above.
+  if (!locale) {
+    const found = bare.match(/([a-z]{2})[._-]([A-Z]{2})/);
+    if (found) locale = `${found[1]}-${found[2]}`;
+  }
+  const said = name
+    .filter((one) => !/^[a-z]{2}$/i.test(one) || name.length === 1)
+    .map((one) => one.charAt(0).toUpperCase() + one.slice(1))
+    .join(" ");
+  return { name: said || bare, locale, quality };
+}
+
+function voiceLabel(identifier, language = "") {
+  const { name, locale, quality } = voiceParts(identifier);
+  const where = locale && !language.startsWith(locale) ? ` · ${locale}` : "";
+  // "compact" is the one every phone has; saying so on every line
+  // would be noise. The better ones are worth naming.
+  const plain = quality === "default" || quality === "compact";
+  const how = quality && !plain ? ` · ${quality}` : "";
+  return `${name}${where}${how}`;
+}
+
+/* The voices every iPhone is born with, by language.
+ *
+ * A shortcut can be written from a Mac or from this panel on any
+ * computer, and the voice has to be named in a way the *phone* will
+ * recognise — so a list read off whatever browser happens to be open
+ * is not enough. These are the built-in ones, which are there on a
+ * phone that has had nothing added to it. Anything else the browser
+ * knows about is added to them when this is opened on an Apple
+ * device, and a voice already named by a shortcut is always kept. */
+const APPLE_VOICES = {
+  "ar-SA": ["Maged"],
+  "bg-BG": ["Daria"],
+  "ca-ES": ["Montse"],
+  "cs-CZ": ["Zuzana"],
+  "da-DK": ["Sara"],
+  "de-DE": ["Anna", "Markus", "Petra"],
+  "el-GR": ["Melina"],
+  "en-AU": ["Karen"],
+  "en-GB": ["Daniel", "Kate", "Serena"],
+  "en-IE": ["Moira"],
+  "en-IN": ["Rishi"],
+  "en-US": ["Samantha", "Alex", "Fred", "Nicky", "Aaron"],
+  "en-ZA": ["Tessa"],
+  "es-ES": ["Monica", "Jorge"],
+  "es-MX": ["Paulina", "Juan"],
+  "fi-FI": ["Satu"],
+  "fr-CA": ["Amelie", "Nicolas"],
+  "fr-FR": ["Thomas", "Marie", "Audrey", "Aurelie"],
+  "he-IL": ["Carmit"],
+  "hi-IN": ["Lekha"],
+  "hr-HR": ["Lana"],
+  "hu-HU": ["Mariska"],
+  "id-ID": ["Damayanti"],
+  "it-IT": ["Alice", "Luca"],
+  "ja-JP": ["Kyoko", "Otoya"],
+  "ko-KR": ["Yuna"],
+  "ms-MY": ["Amira"],
+  "nb-NO": ["Nora"],
+  "nl-BE": ["Ellen"],
+  "nl-NL": ["Xander", "Claire"],
+  "pl-PL": ["Zosia"],
+  "pt-BR": ["Luciana", "Felipe"],
+  "pt-PT": ["Joana"],
+  "ro-RO": ["Ioana"],
+  "ru-RU": ["Milena", "Yuri"],
+  "sk-SK": ["Laura"],
+  "sv-SE": ["Alva"],
+  "th-TH": ["Kanya"],
+  "tr-TR": ["Yelda"],
+  "uk-UA": ["Lesya"],
+  "vi-VN": ["Linh"],
+  "zh-CN": ["Tingting"],
+  "zh-HK": ["Sinji"],
+  "zh-TW": ["Meijia"],
+};
+
+/* What the Shortcuts app calls the actions it ships with. An
+ * identifier is what the file holds; a name is what the person who
+ * built the shortcut saw on screen, and that is what belongs at the
+ * top of a card. These are Apple's own names, left in English the way
+ * Apple's documentation has them. */
+const NATIVE_ACTIONS = {
+  "alert": "Show Alert",
+  "appearance": "Set Appearance",
+  "ask": "Ask for Input",
+  "base64encode": "Base64 Encode",
+  "bluetooth.set": "Set Bluetooth",
+  "cellulardata.set": "Set Cellular Data",
+  "choosefrommenu": "Choose from Menu",
+  "comment": "Comment",
+  "conditional": "If",
+  "date": "Date",
+  "delay": "Wait",
+  "detect.text": "Get Text from Input",
+  "dnd.set": "Set Focus",
+  "downloadurl": "Get Contents of URL",
+  "exit": "Stop This Shortcut",
+  "flashlight": "Set Flashlight",
+  "format.date": "Format Date",
+  "getbatterylevel": "Battery Level",
+  "getclipboard": "Get Clipboard",
+  "gettext": "Text",
+  "getvariable": "Get Variable",
+  "hash": "Hash",
+  "lowpowermode.set": "Set Low Power Mode",
+  "math": "Calculate",
+  "notification": "Show Notification",
+  "nothing": "Do Nothing",
+  "number": "Number",
+  "openapp": "Open App",
+  "openurl": "Open URLs",
+  "playmusic": "Play Music",
+  "repeat.count": "Repeat",
+  "repeat.each": "Repeat with Each",
+  "runworkflow": "Run Shortcut",
+  "setbrightness": "Set Brightness",
+  "setclipboard": "Copy to Clipboard",
+  "setvariable": "Set Variable",
+  "setvolume": "Set Volume",
+  "showresult": "Show Result",
+  "speaktext": "Speak Text",
+  "takescreenshot": "Take Screenshot",
+  "text.combine": "Combine Text",
+  "text.replace": "Replace Text",
+  "text.split": "Split Text",
+  "url": "URL",
+  "wifi.set": "Set Wi-Fi",
+};
+
+const HA_APP = "io.robbie.HomeAssistant.";
+
+/** What to call an action at the top of its card. */
+function actionName(label) {
+  const raw = String(label || "").trim();
+  if (!raw) return "";
+  if (raw.startsWith(HA_APP)) {
+    // "io.robbie.HomeAssistant.SwitchIntent" is the app's action for
+    // a switch. The app's own name goes in front, because that is
+    // where the action came from.
+    const bare = raw.slice(HA_APP.length).replace(/Intent$/, "")
+      .replace(/(?<=[a-z0-9])(?=[A-Z])/g, " ");
+    return `Home Assistant · ${bare}`;
+  }
+  if (NATIVE_ACTIONS[raw]) return NATIVE_ACTIONS[raw];
+  // Anything else: make it readable rather than leave it machinery.
+  return raw
+    .replace(/^is\.workflow\.actions\./, "")
+    .split(".")
+    .map((piece) => piece.replace(/(?<=[a-z0-9])(?=[A-Z])/g, " "))
+    .map((piece) => piece.charAt(0).toUpperCase() + piece.slice(1))
+    .join(" · ");
+}
+
+/** The identifier Apple writes for one of the built-in voices. */
+function appleVoiceId(locale, name) {
+  return `com.apple.voice.compact.${locale}.${name}`;
+}
+
+/** The language part of a tag: "fr" out of "fr-CA". */
+function baseTongue(tag) {
+  return String(tag || "").replace("_", "-").split("-")[0].toLowerCase();
+}
 
 class IosShortcutsPanel extends HTMLElement {
   constructor() {
@@ -327,6 +548,34 @@ class IosShortcutsPanel extends HTMLElement {
     this._nudged = "";
     // "", "trusted" or "silent" — what the last knock came back with.
     this._checkResult = "";
+    // What the last attempt to play a voice had to settle for, if it
+    // could not use the one that was asked for.
+    this._voiceNote = "";
+    this._onVoices = null;
+  }
+
+  connectedCallback() {
+    const speech = window.speechSynthesis;
+    if (!speech || this._onVoices) return;
+    // Chrome and Safari fill the voice list in their own time. Before
+    // it arrives getVoices() answers with nothing, and a panel drawn
+    // at that moment would offer an empty list; this redraws once the
+    // voices turn up.
+    this._onVoices = () => { if (this._draft) this._render(); };
+    speech.addEventListener("voiceschanged", this._onVoices);
+    speech.getVoices();
+  }
+
+  disconnectedCallback() {
+    const speech = window.speechSynthesis;
+    if (!speech) return;
+    if (this._onVoices) {
+      speech.removeEventListener("voiceschanged", this._onVoices);
+      this._onVoices = null;
+    }
+    // Leaving the page part-way through a sample would otherwise
+    // leave the computer talking to itself.
+    speech.cancel();
   }
 
   set hass(hass) {
@@ -421,6 +670,213 @@ class IosShortcutsPanel extends HTMLElement {
       wrapper.append(this._node("div", { className: "muted", text: hint }));
     }
     return wrapper;
+  }
+
+  /** One setting of an action this end did not write.
+   *
+   *  What it was is shown; what can be changed is a box, and what
+   *  cannot — an entity, a picture, another action's output — is
+   *  named and left alone. Only the difference is kept, in `over`,
+   *  so an action nobody touched goes back out byte for byte. */
+  _settingOf(field, over) {
+    const row = this._node("div", { className: "setting-row" });
+    // A yes-or-no carries its own name beside the box; everything
+    // else wants it above.
+    if (field.type !== "switch") {
+      row.append(this._node("label", { text: field.label || field.key }));
+    }
+    const had = field.value;
+    const now = Object.prototype.hasOwnProperty.call(over, field.key)
+      ? over[field.key] : had;
+    // Back to how it came means no overlay at all, rather than an
+    // overlay that happens to say the same thing.
+    const lay = (value) => {
+      if (value === had) delete over[field.key];
+      else over[field.key] = value;
+    };
+
+    if (field.type === "switch") {
+      const ask = this._node("label", { className: "ask" });
+      const tick = this._node("input");
+      tick.type = "checkbox";
+      tick.checked = now === true;
+      tick.addEventListener("change", () => lay(tick.checked));
+      ask.append(tick);
+      ask.append(this._node("span", { text: field.label || field.key }));
+      row.append(ask);
+      return row;
+    }
+
+    if (field.type === "number") {
+      const input = this._node("input");
+      input.type = "number";
+      input.step = "any";
+      input.value = now ?? "";
+      input.addEventListener("input", () => {
+        if (input.value === "") { lay(had); return; }
+        const read = Number(input.value);
+        lay(Number.isFinite(read) ? read : had);
+      });
+      row.append(input);
+      return row;
+    }
+
+    if (field.type === "text") {
+      const text = String(now ?? "");
+      const input = this._node(text.length > 60 ? "textarea" : "input");
+      input.value = text;
+      input.addEventListener("input", () => lay(input.value));
+      row.append(input);
+      return row;
+    }
+
+    row.append(this._node("div", {
+      className: "fixed-value", text: String(field.value ?? ""),
+    }));
+    return row;
+  }
+
+  // --- voices ----------------------------------------------------------
+
+  /** The voices this browser knows about, Apple's among them. */
+  _browserVoices() {
+    const speech = window.speechSynthesis;
+    if (!speech) return [];
+    try {
+      return speech.getVoices() || [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  /** What to call a language tag, in the reader's own language. */
+  _tongueName(tag) {
+    try {
+      const names = new Intl.DisplayNames([this._hass?.language || "en"],
+        { type: "language" });
+      return names.of(tag.replace("_", "-")) || tag;
+    } catch (error) {
+      return tag;
+    }
+  }
+
+  /** Every language a voice can be asked for, the current one kept
+   *  even when nothing here has ever heard of it. */
+  _tongues(current) {
+    const tags = new Set(Object.keys(APPLE_VOICES));
+    for (const voice of this._browserVoices()) {
+      if (voice.lang) tags.add(voice.lang.replace("_", "-"));
+    }
+    if (current) tags.add(current);
+    return [...tags]
+      .map((tag) => ({ value: tag, label: `${this._tongueName(tag)} · ${tag}` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
+
+  /** The voices worth offering for a language.
+   *
+   *  A shortcut runs on a phone, so the list is of voices a phone
+   *  has — the built-in ones, and the ones this browser reports when
+   *  it is itself an Apple device. A voice the browser knows but
+   *  Apple does not write ("Google français") would mean nothing to
+   *  the phone and is left out; it is still used to play a sample. */
+  _voicesFor(language, current) {
+    const found = new Map();
+    const add = (identifier) => {
+      if (identifier && !found.has(identifier)) {
+        found.set(identifier, voiceParts(identifier));
+      }
+    };
+    for (const [locale, names] of Object.entries(APPLE_VOICES)) {
+      for (const name of names) add(appleVoiceId(locale, name));
+    }
+    for (const voice of this._browserVoices()) {
+      if (/^com\.apple\./.test(voice.voiceURI || "")) add(voice.voiceURI);
+    }
+    add(current);
+
+    const wanted = baseTongue(language);
+    const exact = String(language || "").toLowerCase();
+    let list = [...found.entries()];
+    if (wanted) {
+      const fits = list.filter(([identifier, parts]) =>
+        identifier === current || baseTongue(parts.locale) === wanted);
+      // A language nothing here has a voice for still gets the whole
+      // list rather than an empty one: better a choice than none.
+      if (fits.length) list = fits;
+    }
+    return list
+      .map(([identifier, parts]) => ({
+        value: identifier,
+        label: voiceLabel(identifier, language),
+        near: parts.locale.toLowerCase() === exact ? 0 : 1,
+      }))
+      .sort((a, b) => a.near - b.near || a.label.localeCompare(b.label));
+  }
+
+  /** Play the line, here, so nobody has to send a shortcut to a phone
+   *  to find out what it sounds like.
+   *
+   *  The exact voice is used when this device has it — an iPhone or a
+   *  Mac will. Anywhere else the nearest voice in the same language
+   *  stands in, and says so, because a sample in the wrong voice is
+   *  still worth more than no sample. */
+  _sayOutLoud(data) {
+    const speech = window.speechSynthesis;
+    if (!speech) return;
+    speech.cancel();
+    const words = this._words;
+    const said = String(data.text || "")
+      .replace(/\ufffc/g, " ").trim() || words.speak_sample;
+    const line = new SpeechSynthesisUtterance(said);
+    const language = String(data.language || "");
+    if (language) line.lang = language;
+
+    const wanted = String(data.voice || "");
+    const named = wanted ? voiceParts(wanted).name.toLowerCase() : "";
+    const here = this._browserVoices();
+    let picked = wanted && here.find((one) => one.voiceURI === wanted);
+    let exact = Boolean(picked);
+    if (!picked && named) {
+      picked = here.find((one) => (one.name || "").toLowerCase() === named);
+      exact = Boolean(picked);
+    }
+    if (!picked && language) {
+      // Only a voice that speaks on this machine. Several browsers
+      // offer voices that are really a service somewhere else, and
+      // playing a sample should not quietly send somebody's line —
+      // which may name their house, their children, their habits —
+      // off to be read aloud by a stranger's computer.
+      const home = here.filter((one) => one.localService !== false);
+      picked = home.find((one) =>
+        (one.lang || "").replace("_", "-").toLowerCase()
+          === language.toLowerCase())
+        || home.find((one) => baseTongue(one.lang) === baseTongue(language));
+    }
+    if (!picked && !exact && here.length) {
+      // Voices there are, but none of them speaks here. Saying
+      // nothing and saying why beats handing the line to whatever
+      // the browser would have reached for.
+      this._voiceNote = words.speak_no_voice;
+      this._render();
+      return;
+    }
+    if (picked) {
+      line.voice = picked;
+      line.lang = picked.lang || line.lang;
+    }
+
+    // Both ends have their own idea of the range. Keeping inside the
+    // browser's avoids a sample that refuses to play at all.
+    const inside = (value, low, high) => Math.min(high, Math.max(low, value));
+    const rate = Number(data.rate);
+    if (Number.isFinite(rate) && rate > 0) line.rate = inside(rate, 0.1, 10);
+    const pitch = Number(data.pitch);
+    if (Number.isFinite(pitch) && pitch > 0) line.pitch = inside(pitch, 0, 2);
+
+    this._voiceNote = (wanted && !exact) ? words.speak_stand_in : "";
+    speech.speak(line);
+    this._render();
   }
 
   /** One box in the run, numbered, with a wire drawn above it for all
@@ -1204,10 +1660,14 @@ class IosShortcutsPanel extends HTMLElement {
       // The phone's own actions carry no service and no JSON: what
       // they are set to is all in `data`, and the server writes the
       // Shortcuts actions from that.
+      const held = { ...step.data };
+      // Nothing changed on a carried action: say nothing at all,
+      // rather than send an empty overlay for the server to unpick.
+      if (held.set && !Object.keys(held.set).length) delete held.set;
       return {
         kind: step.kind,
         origin: step.origin || "",
-        data: { ...step.data },
+        data: held,
         label: step.label || "",
         action: "",
         payload: "{}",
@@ -1489,7 +1949,7 @@ class IosShortcutsPanel extends HTMLElement {
     const words = this._words;
     const chosen = this._hass?.services?.[step.domain]?.[step.service];
     if (step.kind === "keep") {
-      return `${words.kind_keep} · ${step.label || ""}`.trim();
+      return `${words.kind_keep} · ${actionName(step.label)}`.trim();
     }
     if (step.kind && step.kind !== "call") {
       return words[`kind_${step.kind}`] || step.kind;
@@ -1514,13 +1974,21 @@ class IosShortcutsPanel extends HTMLElement {
     const set = (key, value) => { data[key] = value; };
 
     if (step.kind === "keep") {
-      // Nothing to edit: this end does not know what the action is,
-      // so it is shown, kept, and left alone. Rewriting it is how
-      // half a shortcut goes missing on the next install.
-      holder.append(this._node("p", {
-        className: "muted", text: words.keep_about,
-      }));
-      if (step.label) holder.append(this._node("code", { text: step.label }));
+      // An action this end did not write is still an action somebody
+      // set up, and the Shortcuts app shows them its settings. So
+      // does this: whatever is a word, a number or a yes-or-no can
+      // be changed, and what cannot — an entity, another action's
+      // output — is named and left exactly as it came.
+      const fields = step.fields || [];
+      if (!fields.length) {
+        holder.append(this._node("p", {
+          className: "muted", text: words.keep_about,
+        }));
+      }
+      const over = data.set || (data.set = {});
+      for (const field of fields) {
+        holder.append(this._settingOf(field, over));
+      }
       return holder;
     }
 
@@ -1534,14 +2002,38 @@ class IosShortcutsPanel extends HTMLElement {
       // Left empty, the phone speaks in whatever it is set to, which
       // is nearly always what somebody wants. Naming a language is
       // for the one line in another tongue.
-      holder.append(this._field(
+      holder.append(this._select(
         words.speak_language, data.language || "",
-        (value) => set("language", value.trim()),
+        [{ value: "", label: words.speak_same_as_phone }].concat(
+          this._tongues(data.language)),
+        (value) => { set("language", value); this._render(); },
         { hint: words.speak_language_hint }));
-      holder.append(this._field(
+
+      // The voices are the ones this device actually has, read off
+      // the browser rather than guessed, plus any already named by
+      // a shortcut on the phone. Picked by name, not by identifier:
+      // "com.apple.voice.compact.fr-FR.Thomas" is not a voice
+      // anybody chose, it is how one is written down.
+      const voices = this._voicesFor(data.language || "", data.voice || "");
+      const picker = this._node("div", { className: "inline" });
+      picker.append(this._select(
         words.speak_voice, data.voice || "",
-        (value) => set("voice", value.trim()),
+        [{ value: "", label: words.speak_same_as_phone }].concat(voices),
+        (value) => { set("voice", value); this._render(); },
         { hint: words.speak_voice_hint }));
+      if (window.speechSynthesis) {
+        picker.append(this._node("button", {
+          className: "quiet", text: words.speak_try,
+          onClick: () => this._sayOutLoud(data),
+        }));
+      }
+      holder.append(picker);
+      if (this._voiceNote) {
+        holder.append(this._node("div", {
+          className: "muted", text: this._voiceNote,
+        }));
+      }
+
       holder.append(this._field(
         words.speak_rate, data.rate ?? "",
         (value) => set("rate", value === "" ? "" : Number(value)),
@@ -1593,13 +2085,19 @@ class IosShortcutsPanel extends HTMLElement {
   _actionCard(draft, step, index) {
     const words = this._words;
     const services = this._hass?.services || {};
-    const card = this._node("div", { className: "action" });
+    const kind = step.kind || "call";
+    const card = this._node("div", { className: `action block-${kind}` });
 
     const head = this._node("div", { className: "between" });
     const chosen = services[step.domain]?.[step.service];
+    // Numbered and coloured by what sort of block it is, the way the
+    // Shortcuts app does, so a long run can be read at a glance.
     head.append(this._node("div", {
       className: "action-title",
-      text: `${index + 1}. ${this._stepTitle(step)}`,
+      children: [
+        this._node("span", { className: "pill", text: String(index + 1) }),
+        this._node("span", { text: this._stepTitle(step) }),
+      ],
     }));
 
     // Moving one up or down is how a list of things that happen in
@@ -1802,7 +2300,17 @@ class IosShortcutsPanel extends HTMLElement {
           return Object.assign(this._blankStep(kind), {
             origin: one.origin || "",
             label: one.label || "",
-            data: { ...(one.data || {}) },
+            // What the settings of a carried action are called and
+            // what they hold. Read-only: it is the server's reading
+            // of the action, and goes nowhere on the way back.
+            fields: one.fields || [],
+            // Copied a level deeper than the rest: editing a setting
+            // writes into `set`, and that must not reach back into
+            // the list this was opened from.
+            data: {
+              ...(one.data || {}),
+              ...(one.data?.set ? { set: { ...one.data.set } } : {}),
+            },
           });
         }
         const [domain = "", service = ""] =
@@ -1873,7 +2381,9 @@ class IosShortcutsPanel extends HTMLElement {
       return said.length > 40 ? `${said.slice(0, 39)}…` : said;
     };
     if (kind === "call") return step.action || "";
-    if (kind === "keep") return `${words.kind_keep} · ${step.label || ""}`;
+    if (kind === "keep") {
+      return `${words.kind_keep} · ${actionName(step.label)}`;
+    }
     if (kind === "wait") return `${words.kind_wait} · ${data.seconds ?? ""}s`;
     if (kind === "notify") {
       return `${words.kind_notify} · ${shorten(data.title || data.body)}`;

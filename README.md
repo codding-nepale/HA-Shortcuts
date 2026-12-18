@@ -214,18 +214,38 @@ the phone and never reach this end:
 | **Add a pause** | Waits | seconds |
 | **Add a notification** | Puts a banner on the screen | title, message, sound |
 
-Language and voice left empty mean whatever the phone is set to,
-which is nearly always right; naming a language — `fr-FR`, `de-DE` —
-is for the one line in another tongue. `{question_name}` in any of
-those puts the answer in, the same as in a payload.
+Language and voice are both lists, not boxes to type an identifier
+into. *Same as the phone* — the first entry in each — is nearly always
+right; naming a language narrows the voices to the ones that speak it.
+The names are the ones Apple shows in Settings: the file says
+`com.apple.ttsbundle.gryphon-neural_marie_fr-FR_premium`, the list
+says **Marie · premium**.
+
+**Listen** plays the line then and there. On an iPhone or a Mac that
+is the voice itself; on any other computer the browser has no Apple
+voices, so the nearest one it does have stands in and the panel says
+so — the phone still gets the voice that was chosen. Shortcuts are
+written as often from a desk as from a phone, and a voice you cannot
+hear until you have installed the shortcut is a voice you pick blind.
+
+`{question_name}` in any of those puts the answer in, the same as in a
+payload.
 
 Anything else an iPhone can do — and that is most of it — can still
 be in the shortcut: write that part on the phone. When the phone
 reports back, an action this end does not recognise is kept exactly
-as it arrived, shown in the list as *Kept as it is*, and written back
-untouched on the next install. Nothing is dropped for being
-unfamiliar, because a recipe that dropped an action would delete it
-from the phone.
+as it arrived and written back untouched on the next install. Nothing
+is dropped for being unfamiliar, because a recipe that dropped an
+action would delete it from the phone.
+
+Kept is not frozen, though. Such an action is named the way the
+Shortcuts app names it — *Set Focus*, *Home Assistant · Switch* — and
+its settings are laid out underneath: a word is a box, a number is a
+number, a yes-or-no is a tick. Anything that points at something else
+— an entity, a picture, another action's output — is shown and left
+alone, because this end has no sound way to offer you a different
+one. Only what you actually change is recorded; an action you do not
+touch goes back out byte for byte.
 
 The questions are asked **once, at the start**, before any action runs.
 So one answer can feed several actions, and Siri holds a single
@@ -375,13 +395,17 @@ Four rules worth stating plainly:
   them back in step.
 - **No action is turned away for being unfamiliar.** Text, speech, a
   pause and a notification are read into something you can edit here;
-  everything else an iPhone can do is kept exactly as it arrived and
-  written back untouched. Dropping an action this end did not
+  everything else an iPhone can do is kept as it arrived, with its own
+  settings still editable and anything untouched written back byte for
+  byte. Dropping an action this end did not
   recognise would delete it from the phone on the next install, which
   is a far worse answer than leaving it alone. That holds for the
   companion app's other actions too, and for one of its own that
   names something this end cannot place: the shortcut is still a
-  recipe, with that action carried rather than understood. Comments
+  recipe, with that action carried rather than understood. *Perform
+  action* has been written two ways by two generations of the app;
+  both are read, and each is written back the way it came, so an
+  older phone is not handed a file it cannot open. Comments
   are kept as written. What is refused is a file that is not a
   shortcut at all, one that never mentions Home Assistant anywhere —
   somebody's medication reminder is not our business — and one past

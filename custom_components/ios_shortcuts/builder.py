@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import plistlib
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -166,6 +167,164 @@ def carried(held: Any) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - anything unreadable is nothing
         return None
     return action if isinstance(action, dict) else None
+
+
+# Parameters that hold a shortcut together rather than describing
+# what it does. Letting a web page change one of these is how a
+# block ends up without its other half, or an action stops being
+# the action it says it is.
+STRUCTURAL = frozenset({
+    "UUID", "AppIntentDescriptor", "GroupingIdentifier",
+    "WFControlFlowMode", "WFConditions",
+})
+
+# What the Shortcuts app and the companion app call these, where
+# taking the key apart would read badly. Everything else is worked
+# out from the key itself, so an action nobody here has met still
+# shows something a person can read.
+LABELS = {
+    "ShowWhenRun": "Show when run",
+    "WFCondition": "Condition",
+    "WFConditionalActionString": "Compared with",
+    "WFControlFlowMode": "Block",
+    "WFDelayTime": "Seconds",
+    "WFInput": "Input",
+    "WFNumberValue": "Number",
+    "WFTextActionText": "Text",
+    "WFVariableName": "Variable name",
+    "action": "Action",
+    "camera": "Camera",
+    "entity": "Entity",
+    "eventData": "Event data",
+    "eventName": "Event name",
+    "payload": "Data",
+    "pipeline": "Pipeline",
+    "prompt": "Prompt",
+    "script": "Script",
+    "server": "Server",
+    "service": "Action",
+    "template": "Template",
+    "toggle": "Toggle instead",
+    "value": "Turn it on",
+}
+
+
+def label_for(key: str) -> str:
+    """What to call a parameter on screen.
+
+    Apple's keys are its own: `WFSpeakTextLanguage`, `WFDelayTime`.
+    Stripping the prefix and splitting the humps gets most of them
+    to the words the Shortcuts app itself shows, and the ones it
+    does not are named above.
+    """
+    if key in LABELS:
+        return LABELS[key]
+    plain = key[2:] if key.startswith("WF") else key
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", plain).strip()
+    return (words[:1].upper() + words[1:]) if words else key
+
+
+def _only_words(value: Any) -> str | None:
+    """A field's text, when it is only text and nothing slotted in."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        inner = value.get("Value")
+        if isinstance(inner, str):
+            return inner
+        if isinstance(inner, dict) and not inner.get("attachmentsByRange"):
+            said = inner.get("string")
+            if isinstance(said, str):
+                return said
+    return None
+
+
+def _summary(value: Any) -> str:
+    """A line standing for something that cannot be edited here."""
+    if isinstance(value, dict):
+        for key in ("title", "displayString", "identifier"):
+            found = value.get(key)
+            if isinstance(found, dict):
+                found = found.get("key")
+            if isinstance(found, str) and found:
+                return found[:80]
+        return "…"
+    if isinstance(value, (list, tuple)):
+        return f"{len(value)} items"
+    if isinstance(value, bytes):
+        return f"{len(value)} bytes"
+    return str(value)[:80]
+
+
+def settings_of(action: dict[str, Any],
+                changed: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Every setting of a carried action, as the panel can show it.
+
+    An action this end did not write is still an action somebody
+    set up, and the Shortcuts app shows them its settings. Whatever
+    is a word, a number or a yes-or-no can be changed here too;
+    anything else — an entity, another action's output, a picture —
+    is named and left alone, because this end cannot offer a sound
+    way to pick a new one.
+    """
+    parameters = action.get("WFWorkflowActionParameters")
+    if not isinstance(parameters, dict):
+        return []
+    over = changed or {}
+    shown: list[dict[str, Any]] = []
+    for key in sorted(parameters):
+        if key in STRUCTURAL:
+            continue
+        value = parameters[key]
+        if isinstance(value, bool):
+            kind, held = "switch", bool(over.get(key, value))
+        elif isinstance(value, (int, float)):
+            kind, held = "number", over.get(key, value)
+        else:
+            words = _only_words(value)
+            if words is None:
+                shown.append({"key": key, "label": label_for(key),
+                              "type": "fixed", "value": _summary(value)})
+                continue
+            kind, held = "text", str(over.get(key, words))
+        shown.append({"key": key, "label": label_for(key),
+                      "type": kind, "value": held})
+    return shown
+
+
+def dressed(action: dict[str, Any],
+            changed: Any) -> dict[str, Any]:
+    """A carried action with the settings somebody changed applied.
+
+    Only over a setting that was already there and already of that
+    sort: a word stays a word, a number a number. Anything that was
+    a reference to an entity or to another action's output is left
+    exactly as it was, whatever arrives claiming otherwise.
+    """
+    if not isinstance(changed, dict) or not changed:
+        return action
+    parameters = action.get("WFWorkflowActionParameters")
+    if not isinstance(parameters, dict):
+        return action
+    fresh = dict(parameters)
+    for key, value in changed.items():
+        if key in STRUCTURAL or key not in parameters:
+            continue
+        was = parameters[key]
+        if isinstance(was, bool):
+            if isinstance(value, bool):
+                fresh[key] = value
+        elif isinstance(was, (int, float)):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                fresh[key] = value
+        elif _only_words(was) is not None and isinstance(value, str):
+            # Written back the way it was held: a bare string stays
+            # bare, and one in Apple's envelope keeps its envelope.
+            if isinstance(was, str):
+                fresh[key] = value
+            else:
+                fresh[key] = text(value)
+    return {**action, "WFWorkflowActionParameters": fresh}
 
 
 def app_entity(identifier: str, title: str, subtitle: str = "") -> dict[str, Any]:
@@ -476,10 +635,13 @@ class Shortcut:
         identifier = step.origin or str(uuid.uuid4())
 
         if step.kind == KEEP:
-            # Exactly as it came. Rewriting an action this end does
+            # As it came, with whatever was changed here laid over
+            # the top. Rewriting the rest of an action this end does
             # not understand is how half a shortcut goes missing.
             kept = carried(data.get("plist"))
-            return [kept] if kept else []
+            if not kept:
+                return []
+            return [dressed(kept, data.get("set"))]
 
         if step.kind == TEXT:
             return [{
@@ -492,13 +654,14 @@ class Shortcut:
             }]
 
         if step.kind == SPEAK:
-            # Apple's Speak Text takes the words as its input rather
-            # than as a parameter of its own, so the words are an
-            # action in their own right, immediately before it.
-            said = str(uuid.uuid4())
+            # One action, with the words its own, which is what the
+            # Shortcuts app writes when somebody adds Speak Text on
+            # the phone. An earlier version of this built the pair
+            # the documentation describes — a Text action feeding
+            # it — which worked but matched nothing on any phone.
             spoken: dict[str, Any] = {
                 "UUID": identifier,
-                "WFInput": action_output(said, "Text"),
+                "WFText": self._words_value(str(data.get("text", "")), ids),
                 "WFSpeakTextWait": bool(data.get("wait", True)),
             }
             language = str(data.get("language", "") or "")
@@ -514,22 +677,10 @@ class Shortcut:
                         spoken[name] = float(data[key])
                     except (TypeError, ValueError):
                         pass
-            return [
-                {
-                    "WFWorkflowActionIdentifier":
-                        "is.workflow.actions.gettext",
-                    "WFWorkflowActionParameters": {
-                        "WFTextActionText": self._words_value(
-                            str(data.get("text", "")), ids),
-                        "UUID": said,
-                    },
-                },
-                {
-                    "WFWorkflowActionIdentifier":
-                        "is.workflow.actions.speaktext",
-                    "WFWorkflowActionParameters": spoken,
-                },
-            ]
+            return [{
+                "WFWorkflowActionIdentifier": "is.workflow.actions.speaktext",
+                "WFWorkflowActionParameters": spoken,
+            }]
 
         if step.kind == WAIT:
             try:
@@ -580,17 +731,38 @@ class Shortcut:
             if step.kind != CALL:
                 built.extend(self._phone_actions(step, ids))
                 continue
-            parameters: dict[str, Any] = {
-                "server": app_entity(server, called),
-                # The action is a thing the app owns, not a string:
-                # "<server>::<domain>.<service>" is the identifier it
-                # files them under, and the one it can rebuild an
-                # action from when the server is out of reach.
-                "action": app_entity(
-                    f"{server}::{step.action}", step.label or step.action,
-                    step.action),
-                "payload": self._payload_value(step.payload, ids),
-            }
+            # A shortcut off a phone goes back in the shape it came
+            # in, naming the server by the identifier the app itself
+            # issued. The app runs both shapes; rewriting one that
+            # works into the one this end prefers is how somebody
+            # ends up with a shortcut that no longer does.
+            theirs = step.data or {}
+            mine = str(theirs.get("server", "")) or server
+            if theirs.get("shape") == "plain":
+                parameters: dict[str, Any] = {
+                    "service": step.action,
+                    "payload": self._payload_value(step.payload, ids),
+                    "server": {
+                        "identifier": mine,
+                        "displayString": str(
+                            theirs.get("server_label", "")) or called,
+                    },
+                    "ShowWhenRun": False,
+                }
+            else:
+                parameters = {
+                    "server": app_entity(mine, str(
+                        theirs.get("server_label", "")) or called),
+                    # The action is a thing the app owns, not a
+                    # string: "<server>::<domain>.<service>" is the
+                    # identifier it files them under, and the one it
+                    # can rebuild an action from when the server is
+                    # out of reach.
+                    "action": app_entity(
+                        f"{mine}::{step.action}",
+                        step.label or step.action, step.action),
+                    "payload": self._payload_value(step.payload, ids),
+                }
             if step.origin:
                 parameters["UUID"] = step.origin
             built.append(app_intent(PERFORM_ACTION, parameters))

@@ -1057,6 +1057,119 @@ export const STRINGS = {
     "ru": "Пусто — голос, который уже выбран на телефоне.",
     "zh-Hans": "留空则用手机已经设定的声音。"
   },
+  "speak_same_as_phone": {
+    "en": "Same as the phone",
+    "fr": "Comme le téléphone",
+    "de": "Wie das Telefon",
+    "es": "Igual que el teléfono",
+    "it": "Come il telefono",
+    "nl": "Zoals de telefoon",
+    "pt": "Igual ao telefone",
+    "pl": "Tak jak w telefonie",
+    "cs": "Jako v telefonu",
+    "sk": "Ako v telefóne",
+    "da": "Som telefonen",
+    "nb": "Som telefonen",
+    "sv": "Som telefonen",
+    "ru": "Как на телефоне",
+    "zh-Hans": "与手机一致"
+  },
+  "speak_try": {
+    "en": "Listen",
+    "fr": "Écouter",
+    "de": "Anhören",
+    "es": "Escuchar",
+    "it": "Ascolta",
+    "nl": "Beluisteren",
+    "pt": "Ouvir",
+    "pl": "Posłuchaj",
+    "cs": "Poslechnout",
+    "sk": "Vypočuť",
+    "da": "Lyt",
+    "nb": "Hør",
+    "sv": "Lyssna",
+    "ru": "Прослушать",
+    "zh-Hans": "试听"
+  },
+  "speak_sample": {
+    "en": "This is how it will sound.",
+    "fr": "Voilà ce que cela donnera.",
+    "de": "So wird es klingen.",
+    "es": "Así es como va a sonar.",
+    "it": "Ecco come suonerà.",
+    "nl": "Zo gaat het klinken.",
+    "pt": "É assim que vai soar.",
+    "pl": "Tak to zabrzmi.",
+    "cs": "Takhle to bude znít.",
+    "sk": "Takto to bude znieť.",
+    "da": "Sådan kommer det til at lyde.",
+    "nb": "Slik kommer det til å høres ut.",
+    "sv": "Så här kommer det att låta.",
+    "ru": "Вот как это будет звучать.",
+    "zh-Hans": "听起来就是这样。"
+  },
+  "speak_stand_in": {
+    "en": "This device does not have that voice, so the nearest one it "
+      + "has spoke instead. The phone will use the one chosen here.",
+    "fr": "Cet appareil n'a pas cette voix : la plus proche a parlé à sa "
+      + "place. Le téléphone utilisera bien celle choisie ici.",
+    "de": "Dieses Gerät hat diese Stimme nicht; die nächstbeste hat "
+      + "gesprochen. Das Telefon nimmt die hier gewählte.",
+    "es": "Este dispositivo no tiene esa voz, así que ha hablado la más "
+      + "parecida. El teléfono usará la elegida aquí.",
+    "it": "Questo dispositivo non ha quella voce: ha parlato la più "
+      + "vicina. Il telefono userà quella scelta qui.",
+    "nl": "Dit apparaat heeft die stem niet, dus sprak de dichtstbijzijnde. "
+      + "De telefoon gebruikt wel de stem die hier is gekozen.",
+    "pt": "Este dispositivo não tem essa voz, por isso falou a mais "
+      + "próxima. O telefone vai usar a escolhida aqui.",
+    "pl": "To urządzenie nie ma tego głosu, więc odezwał się najbliższy. "
+      + "Telefon użyje tego wybranego tutaj.",
+    "cs": "Toto zařízení takový hlas nemá, promluvil nejbližší. Telefon "
+      + "použije ten zvolený zde.",
+    "sk": "Toto zariadenie taký hlas nemá, prehovoril najbližší. Telefón "
+      + "použije ten zvolený tu.",
+    "da": "Denne enhed har ikke den stemme, så den nærmeste talte. "
+      + "Telefonen bruger den, der er valgt her.",
+    "nb": "Denne enheten har ikke den stemmen, så den nærmeste snakket. "
+      + "Telefonen bruker den som er valgt her.",
+    "sv": "Den här enheten har inte den rösten, så den närmaste talade. "
+      + "Telefonen använder den som valts här.",
+    "ru": "На этом устройстве такого голоса нет — прозвучал ближайший. "
+      + "Телефон возьмёт выбранный здесь.",
+    "zh-Hans": "本设备没有这个声音，刚才用的是最接近的一个。手机会用这里选的那个。"
+  },
+  "speak_no_voice": {
+    "en": "This device has no voice of its own for that language, and "
+      + "a sample is not worth sending the line away to be read.",
+    "fr": "Cet appareil n'a aucune voix à lui pour cette langue, et un "
+      + "échantillon ne vaut pas d'envoyer la phrase se faire lire ailleurs.",
+    "de": "Dieses Gerät hat für diese Sprache keine eigene Stimme, und "
+      + "für eine Probe wird der Satz nicht fortgeschickt.",
+    "es": "Este dispositivo no tiene voz propia para ese idioma, y una "
+      + "muestra no justifica enviar la frase fuera para que la lean.",
+    "it": "Questo dispositivo non ha una voce propria per quella lingua, e "
+      + "un provino non vale mandare la frase a farsi leggere altrove.",
+    "nl": "Dit apparaat heeft geen eigen stem voor die taal, en voor een "
+      + "voorbeeld gaat de zin niet de deur uit.",
+    "pt": "Este dispositivo não tem voz própria para esse idioma, e uma "
+      + "amostra não justifica mandar a frase para fora para ser lida.",
+    "pl": "To urządzenie nie ma własnego głosu dla tego języka, a próbka "
+      + "nie jest warta wysyłania zdania na zewnątrz.",
+    "cs": "Toto zařízení nemá pro ten jazyk vlastní hlas a kvůli ukázce "
+      + "se věta nikam neposílá.",
+    "sk": "Toto zariadenie nemá pre ten jazyk vlastný hlas a kvôli ukážke "
+      + "sa veta nikam neposiela.",
+    "da": "Denne enhed har ingen egen stemme til det sprog, og en prøve "
+      + "er ikke værd at sende sætningen væk for.",
+    "nb": "Denne enheten har ingen egen stemme for det språket, og en "
+      + "prøve er ikke verdt å sende setningen bort for.",
+    "sv": "Den här enheten har ingen egen röst för det språket, och ett "
+      + "smakprov är inte värt att skicka meningen i väg för.",
+    "ru": "На этом устройстве нет своего голоса для этого языка, а ради "
+      + "образца отправлять фразу на сторону не стоит.",
+    "zh-Hans": "本设备没有这种语言的本机声音；为了试听把这句话送到别处朗读并不值得。"
+  },
   "speak_rate": {
     "en": "Speed",
     "fr": "Débit",

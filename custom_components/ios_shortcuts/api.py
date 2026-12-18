@@ -362,7 +362,8 @@ class ListView(HomeAssistantView):
     async def get(self, request: web.Request) -> web.Response:
         _require_admin(request)
         store = _store(request)
-        return self.json({"shortcuts": [d.to_dict() for d in store.all()]})
+        return self.json(
+            {"shortcuts": [d.to_dict(shown=True) for d in store.all()]})
 
     async def post(self, request: web.Request) -> web.Response:
         _require_admin(request)
@@ -374,7 +375,7 @@ class ListView(HomeAssistantView):
             definition = await store.add(Definition.from_dict(body))
         except (ValueError, InvalidDefinition) as error:
             return self.json({"error": str(error)}, status_code=400)
-        return self.json(definition.to_dict(), status_code=201)
+        return self.json(definition.to_dict(shown=True), status_code=201)
 
 
 class ItemView(HomeAssistantView):
@@ -394,7 +395,7 @@ class ItemView(HomeAssistantView):
                 ident, Definition.from_dict(body))
         except (ValueError, InvalidDefinition) as error:
             return self.json({"error": str(error)}, status_code=400)
-        return self.json(definition.to_dict())
+        return self.json(definition.to_dict(shown=True))
 
     async def delete(self, request: web.Request, ident: str) -> web.Response:
         _require_admin(request)

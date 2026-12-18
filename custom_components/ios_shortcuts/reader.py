@@ -178,6 +178,45 @@ def _service(entity: Any) -> tuple[str, str]:
     return service, label
 
 
+def _called(parameters: dict[str, Any]) -> tuple[str, str, str]:
+    """The action, its title, and which of the two shapes it is in.
+
+    The app has written this two ways, and both are on phones now.
+    Today's App Intent names the action as a thing the app owns.
+    The shape before it — which the app still runs, and which most
+    shortcuts built a while ago are in — writes `domain.service` as
+    a plain string under `service`, with the server beside it as a
+    name and an identifier rather than as one of those things.
+
+    Which it was matters: a shortcut is written back in the shape it
+    arrived in. Converting one that works into one that ought to is
+    how a phone ends up with a shortcut that no longer runs.
+    """
+    plain = _plain(parameters.get("service")).strip()
+    if SERVICE.match(plain):
+        return plain, "", "plain"
+    service, label = _service(parameters.get("action"))
+    return service, label, ""
+
+
+def _from(parameters: dict[str, Any], shape: str) -> dict[str, str]:
+    """What a call needs remembering so it can be written back.
+
+    The server the shortcut names is the phone's own identifier for
+    it, which this end has never issued and cannot invent. Keeping
+    it is what lets the action go back exactly as it came.
+    """
+    server = parameters.get("server")
+    kept: dict[str, str] = {}
+    if shape:
+        kept["shape"] = shape
+    if isinstance(server, dict):
+        kept["server"] = str(server.get("identifier", ""))[:64]
+        kept["server_label"] = _plain(
+            server.get("displayString") or server.get("title"))[:64]
+    return kept
+
+
 # The iPhone's own actions this end can read into something
 # editable. Everything else it meets is carried through untouched.
 TEXT_ACTION = "is.workflow.actions.gettext"
@@ -269,6 +308,18 @@ def _phone_step(identifier: str, parameters: dict[str, Any],
                 return {"kind": "wait", "origin": held, "label": "Wait",
                         "data": {"seconds": float(seconds)}}
 
+        if identifier == SPEAK_ACTION:
+            # The shape the Shortcuts app writes itself: the words
+            # are the action's own, under `WFText`, rather than
+            # handed over by the action before it. Every spoken line
+            # on a phone is in this shape, and reading only the
+            # other one is why they all arrived unreadable.
+            words = _only_words(parameters.get("WFText"))
+            if words is not None:
+                return {"kind": "speak", "origin": held,
+                        "label": "Speak Text",
+                        "data": _voice(parameters, words)}
+
         if identifier == NOTIFY_ACTION:
             title = _only_words(parameters.get("WFNotificationActionTitle"))
             body = _only_words(parameters.get("WFNotificationActionBody"))
@@ -303,6 +354,28 @@ def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
+
+
+def _voice(spoken: dict[str, Any], text: str) -> dict[str, Any]:
+    """How a Speak Text action is set, whichever shape it is in."""
+    # "Default" is what the editor writes for "whatever the phone is
+    # set to"; here that is simply no choice at all.
+    chosen = [
+        "" if _plain(spoken.get(name)) == "Default"
+        else _plain(spoken.get(name))
+        for name in ("WFSpeakTextLanguage", "WFSpeakTextVoice")]
+    data: dict[str, Any] = {
+        "text": text,
+        "wait": bool(spoken.get("WFSpeakTextWait", True)),
+        "language": chosen[0],
+        "voice": chosen[1],
+    }
+    for key, name in (("rate", "WFSpeakTextRate"),
+                      ("pitch", "WFSpeakTextPitch")):
+        found = _number(spoken.get(name))
+        if found is not None:
+            data[key] = found
+    return data
 
 
 def _speech(first: dict[str, Any], second: dict[str, Any],
@@ -340,25 +413,8 @@ def _speech(first: dict[str, Any], second: dict[str, Any],
     if text is None:
         return None
 
-    # "Default" is what the editor writes for "whatever the phone is
-    # set to"; here that is simply no choice at all.
-    chosen = [
-        "" if _plain(spoken.get(name)) == "Default"
-        else _plain(spoken.get(name))
-        for name in ("WFSpeakTextLanguage", "WFSpeakTextVoice")]
-    data: dict[str, Any] = {
-        "text": text,
-        "wait": bool(spoken.get("WFSpeakTextWait", True)),
-        "language": chosen[0],
-        "voice": chosen[1],
-    }
-    for key, name in (("rate", "WFSpeakTextRate"),
-                      ("pitch", "WFSpeakTextPitch")):
-        found = _number(spoken.get(name))
-        if found is not None:
-            data[key] = found
     return {"kind": "speak", "origin": mine, "label": "Speak Text",
-            "data": data}
+            "data": _voice(spoken, text)}
 
 
 def _fold(steps: list[dict[str, Any]],
@@ -480,13 +536,14 @@ def read(source: bytes) -> dict[str, Any]:
 
         if identifier == PERFORM or identifier in OUTDATED:
             try:
-                service, label = _service(parameters.get("action"))
+                service, label, shape = _called(parameters)
                 written = {
                     "kind": "call",
                     "action": service,
                     "payload": _payload(parameters.get("payload"), answers),
                     "label": label,
                     "origin": str(parameters.get("UUID", "")),
+                    "data": _from(parameters, shape),
                 }
             except Unreadable:
                 # It is one of ours and it still does not read: an

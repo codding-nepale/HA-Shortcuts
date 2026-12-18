@@ -18,12 +18,13 @@ import re
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .builder import carried
+from .builder import STRUCTURAL, carried, settings_of
 from .const import STORAGE_KEY, STORAGE_VERSION
 
 # A Home Assistant service name: "domain.service".
@@ -169,12 +170,29 @@ MAX_WAIT = 3600
 MIN_SPEED, MAX_SPEED = 0.1, 4.0
 MIN_PITCH, MAX_PITCH = 0.5, 2.0
 
+# How many settings of one carried action may be changed here. No
+# action in the Shortcuts app has anywhere near this many.
+MAX_CHANGED = 40
+
+# The largest whole number a plist can hold.
+MAX_NUMBER = 2 ** 63 - 1
+
+# How long an identifier the phone issued may be: the server a call
+# names, and the shape the call arrived in.
+MAX_ORIGIN = 64
+
 # What each sort of step is allowed to carry. Anything else sent
 # under `data` is dropped rather than stored: the checks below bound
 # what is listed here, and a key nobody reads would be an unbounded
 # thing written to disk for no reason at all.
 SETTINGS: dict[str, tuple[str, ...]] = {
-    KEEP: ("plist",),
+    # `set` is what somebody changed in an action this end carries
+    # through but did not write: the action itself stays as it came,
+    # and these go over the top of it on the way out.
+    KEEP: ("plist", "set"),
+    # Which of the app's two shapes this call arrived in, and the
+    # phone's own identifier for the server it names.
+    CALL: ("shape", "server", "server_label"),
     "text": ("text",),
     "speak": ("text", "wait", "language", "voice", "rate", "pitch"),
     "wait": ("seconds",),
@@ -225,8 +243,21 @@ class Step:
             origin=str(raw.get("origin", ""))[:64],
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+    def to_dict(self, shown: bool = False) -> dict[str, Any]:
+        """As stored, or — for the panel — with the settings to show.
+
+        `shown` is the difference between the file on disk and the
+        answer to a request. What a carried action's settings are
+        comes straight off the action itself, so it is worked out
+        when asked for rather than written down beside it, where a
+        second copy could only drift.
+        """
+        written = asdict(self)
+        if shown and self.kind == KEEP:
+            kept = carried(self.data.get("plist"))
+            written["fields"] = settings_of(
+                kept, self.data.get("set")) if kept else []
+        return written
 
 
 @dataclass
@@ -298,8 +329,11 @@ class Definition:
             modified=str(raw.get("modified", "")),
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, shown: bool = False) -> dict[str, Any]:
         data = asdict(self)
+        # `asdict` walks the steps itself and never asks them, so
+        # the steps have to be put back for any of them to be asked.
+        data["steps"] = [one.to_dict(shown) for one in self.steps]
         # The first step under the old names as well. A panel still
         # running from a browser cache, or anything written against
         # the single-action shape, then shows a shortcut rather than
@@ -341,7 +375,57 @@ class Definition:
                     raise InvalidDefinition(
                         f"Action {number} came off a phone in a shape "
                         "this cannot write back.")
+                changed = step.data.get("set")
+                if changed is not None:
+                    if not isinstance(changed, dict):
+                        raise InvalidDefinition(
+                            f"The settings of action {number} are not a "
+                            "list of settings.")
+                    if len(changed) > MAX_CHANGED:
+                        raise InvalidDefinition(
+                            f"Action {number} changes more than "
+                            f"{MAX_CHANGED} settings.")
+                    inside = kept.get("WFWorkflowActionParameters", {})
+                    for key, value in changed.items():
+                        if key in STRUCTURAL or key not in inside:
+                            raise InvalidDefinition(
+                                f"Action {number} has no setting called "
+                                f"'{_clean(key, 40)}' to change.")
+                        if isinstance(value, str) and len(value) > MAX_WORDS:
+                            raise InvalidDefinition(
+                                f"The {_clean(key, 40)} of action {number} "
+                                f"is longer than {MAX_WORDS} characters.")
+                        if not isinstance(value, (str, bool, int, float)):
+                            raise InvalidDefinition(
+                                f"The {_clean(key, 40)} of action {number} "
+                                "has to be a word, a number or a yes-or-no.")
+                        # A plist holds a whole number in 64 bits and
+                        # has no way to write one that is not a
+                        # number at all. Refused here, where it can
+                        # be said why, rather than at the moment the
+                        # file is built and nobody is listening.
+                        if isinstance(value, bool):
+                            continue
+                        if isinstance(value, int) and not (
+                                -MAX_NUMBER <= value <= MAX_NUMBER):
+                            raise InvalidDefinition(
+                                f"The {_clean(key, 40)} of action {number} "
+                                "is too large a number to write.")
+                        if isinstance(value, float) and not isfinite(value):
+                            raise InvalidDefinition(
+                                f"The {_clean(key, 40)} of action {number} "
+                                "has to be a number.")
                 continue
+
+            if step.kind == CALL:
+                # Both come off the phone and go back out in the
+                # file; neither is ever long.
+                for key in ("shape", "server", "server_label"):
+                    value = step.data.get(key)
+                    if value is not None and len(str(value)) > MAX_ORIGIN:
+                        raise InvalidDefinition(
+                            f"The {key} of action {number} is longer than "
+                            f"{MAX_ORIGIN} characters.")
 
             if step.kind in PHONE_KINDS:
                 for key in ("text", "title", "body", "voice", "language"):
