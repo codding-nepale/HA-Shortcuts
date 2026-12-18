@@ -96,7 +96,14 @@ def _owner(hass: HomeAssistant, device_id: str) -> str | None:
     device = device_registry.async_get(hass).async_get(device_id)
     if device is None:
         return None
-    for entry_id in device.config_entries:
+    # Home Assistant 2026.8 settled every device on a single config
+    # entry; reading the old plural warns its way towards 2027.10.
+    # Releases before that have only the plural, so ask for both.
+    if hasattr(device, "config_entry_id"):
+        held = [device.config_entry_id] if device.config_entry_id else []
+    else:
+        held = list(device.config_entries)
+    for entry_id in held:
         entry = hass.config_entries.async_get_entry(entry_id)
         if entry is not None and entry.domain == MOBILE_APP:
             registered = entry.data.get(REGISTERED_BY)

@@ -134,8 +134,18 @@ def phones(hass: HomeAssistant) -> list[dict[str, str]]:
     """
     from homeassistant.helpers import device_registry
 
+    registry = device_registry.async_get(hass)
     found = []
-    for entry in device_registry.async_get(hass).devices.values():
+    for entry in registry.devices:
+        # Home Assistant 2026.9 made this a plain run of devices, and
+        # asking it for `.values()` now draws a warning that promises
+        # to become an error in 2027.9. Older releases call the same
+        # thing a mapping, where walking it hands out bare ids — so
+        # whichever one turns up, carry on from the device itself.
+        if isinstance(entry, str):
+            entry = registry.async_get(entry)
+        if entry is None:
+            continue
         if not any(domain == APP_DOMAIN for domain, _ in entry.identifiers):
             continue
         model = entry.model or ""
