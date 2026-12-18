@@ -170,10 +170,31 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
     return rows
 
 
-def to_shortcut(definition: Definition) -> builder.Shortcut:
+# How much of an instance's name is carried into a shortcut. It is a
+# label in an editor, not something anyone searches on, and a name
+# longer than this is a sentence somebody pasted.
+SERVER_NAME_MAX = 60
+
+
+def server_name(hass: HomeAssistant) -> str:
+    """What this instance calls itself.
+
+    The Shortcuts editor shows this until the app has been asked to
+    describe the real server, so being wrong costs nothing — but
+    "Home Assistant", in a house that took the trouble to name its
+    instance, is a label nobody recognises. The name the instance
+    answers to is the one the app was set up against.
+    """
+    name = " ".join(str(hass.config.location_name or "").split())
+    name = "".join(one for one in name if one.isprintable())
+    return name[:SERVER_NAME_MAX] or builder.HA_APP_NAME
+
+
+def to_shortcut(definition: Definition, called: str = "") -> builder.Shortcut:
     """Turn a stored recipe into a shortcut to build."""
     return builder.Shortcut(
         name=definition.name,
+        server_name=called or None,
         steps=[
             builder.Step(action=step.action, payload=step.payload,
                          label=step.label)
@@ -382,7 +403,10 @@ class FileView(HomeAssistantView):
 
         try:
             signed = await signing.sign(
-                to_shortcut(definition).to_bytes(), _identity(request))
+                to_shortcut(
+                    definition, server_name(request.app[KEY_HASS]),
+                ).to_bytes(),
+                _identity(request))
         except signing.SigningError as error:
             _LOGGER.error("Could not sign %s: %s", definition.name, error)
             return web.Response(status=500, text=f"Signing failed: {error}")
@@ -518,7 +542,7 @@ class PreviewView(HomeAssistantView):
         definition = _store(request).get(ident)
         if definition is None:
             return self.json({"error": "Unknown shortcut."}, status_code=404)
-        shortcut = to_shortcut(definition)
+        shortcut = to_shortcut(definition, server_name(request.app[KEY_HASS]))
         return self.json({
             "name": definition.name,
             "actions": [

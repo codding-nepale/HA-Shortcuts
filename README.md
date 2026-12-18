@@ -29,6 +29,11 @@ minutes.
 > up — the same rule that keeps a shortcut working when it syncs to
 > another device. With several servers in the app, the action cannot
 > tell which you meant and will ask.
+>
+> The *name* beside it is the one you gave this instance, read off the
+> server as the shortcut is built, so the Shortcuts editor shows your
+> house rather than the words "Home Assistant" on every single action.
+> An instance that never took a name falls back to those words.
 
 ## What it does not do
 
@@ -95,9 +100,14 @@ on purpose: every button it could offer would fail.
    there; on a computer the panel shows a link and a QR code to carry
    it across instead, since a profile is no use to the machine.
 2. Tap it. One tap, one page: the profile downloads — tap **Allow**
-   when iOS asks. (It leaves the app for a moment, because iOS installs
-   a profile from Safari and nowhere else. If a list of browsers
-   appears, choose Safari.)
+   when iOS asks.
+
+   > A profile installs from Safari and from nowhere else. Until told
+   > otherwise the app hands the link to whichever browser the phone
+   > opens links with — and that one cannot install it. The card says
+   > so, spells out **General › Open Links In › Apple Safari (in app)**
+   > in the app's own wording, and offers a button that opens that
+   > screen. Set once, the certificate never leaves Home Assistant.
 3. **Settings → Profile Downloaded**, near the top → **Install**.
 4. **Settings → General → About → Certificate Trust Settings** → switch
    it on.

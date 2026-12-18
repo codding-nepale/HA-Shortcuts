@@ -192,6 +192,13 @@ const STYLE = `
   .locked { border-left: 4px solid var(--warning-color, #ffa726); }
   .ok { border-left: 4px solid var(--success-color, #43a047); }
   .muted { color: var(--secondary-text-color); font-size: .9rem; }
+  /* The one-time setting that keeps the certificate inside the app:
+     set apart from the steps around it, since it is done once and
+     never again. */
+  .aside { border-radius: 8px; padding: 2px 14px 10px;
+           margin: 12px 0;
+           background: var(--secondary-background-color, rgba(0,0,0,.04)); }
+  .aside .path { font-weight: 600; overflow-wrap: anywhere; }
   p { margin: 8px 0; line-height: 1.5; }
   button { font: inherit; cursor: pointer; border: none; border-radius: 8px;
            padding: 10px 16px; background: var(--primary-color, #03a9f4);
@@ -612,6 +619,10 @@ class IosShortcutsPanel extends HTMLElement {
     }
     card.append(steps);
 
+    // Said before the button rather than after it, because it decides
+    // where the button leads.
+    if (IN_COMPANION_APP) card.append(this._inAppSetting());
+
     const row = this._node("div", { className: "row" });
     const holder = this._node("div");
 
@@ -643,7 +654,10 @@ class IosShortcutsPanel extends HTMLElement {
     }));
     card.append(row);
 
-    if (ON_APPLE_MOBILE) {
+    if (ON_APPLE_MOBILE && !IN_COMPANION_APP) {
+      // Outside the app this is the browser, and the only thing worth
+      // saying is which browser installs a profile. Inside it, the
+      // block above has already said considerably more.
       card.append(this._node("p", {
         className: "muted", text: words.pick_safari,
       }));
@@ -720,6 +734,57 @@ class IosShortcutsPanel extends HTMLElement {
 
   // --- handing the phone over ------------------------------------------
 
+  /** The way out of the web view and back into the app itself.
+   *
+   *  Home Assistant's own settings list uses exactly this to offer the
+   *  app's configuration screen, and gates it on exactly this flag —
+   *  the Mac build has no such screen and says so. */
+  _appBridge() {
+    const bridge = this._hass?.auth?.external;
+    if (!bridge || typeof bridge.fireMessage !== "function") return null;
+    return bridge.config?.hasSettingsScreen ? bridge : null;
+  }
+
+  /** The one setting that decides whether any of this stays inside
+   *  Home Assistant.
+   *
+   *  A configuration profile is installed by Safari and by nothing
+   *  else — not by the app's web view, and not by whichever browser
+   *  the phone happens to open links with, which is where the app
+   *  sends them until it is told otherwise. Told otherwise, it opens
+   *  them in a Safari of its own without leaving the app, and the
+   *  profile installs. So the path is spelled out, and the screen it
+   *  leads to is one tap away. */
+  _inAppSetting() {
+    const words = this._words;
+    const block = this._node("div", { className: "aside" });
+    block.append(this._node("p", { text: words.in_app_why }));
+    block.append(this._node("p", { className: "path", text: words.in_app_path }));
+    const bridge = this._appBridge();
+    if (bridge) {
+      block.append(this._node("div", {
+        className: "row",
+        children: [this._node("button", {
+          className: "quiet",
+          text: words.app_settings,
+          onClick: () => this._openAppSettings(bridge),
+        })],
+      }));
+    }
+    return block;
+  }
+
+  _openAppSettings(bridge) {
+    try {
+      bridge.fireMessage({ type: "config_screen/show" });
+    } catch (error) {
+      // Nothing opened, so say so here rather than leave a dead
+      // button: the path above still works typed out by hand.
+      this._error = this._message(error);
+      this._render();
+    }
+  }
+
   _cached(key) {
     const entry = this._links.get(key);
     return entry && Date.now() - entry.at < LINK_FRESH_MS ? entry : null;
@@ -736,11 +801,14 @@ class IosShortcutsPanel extends HTMLElement {
   /** The address goes on the element itself, so the tap is a tap on a
    *  link and nothing has to run first.
    *
-   *  Inside the app the address stays an ordinary web one, and only
-   *  the new window is asked for. That hands it to the app's own
-   *  browser, which is a real Safari view rather than the app's web
-   *  view: it can install a configuration profile, and it does not
-   *  add the parameter that breaks the signature.
+   *  Inside the app the address stays an ordinary web one and only the
+   *  new window is asked for, which is the one thing that makes the
+   *  app hand it on at all rather than swallow it. Where it goes from
+   *  there is the app's own business, and it reads that off a setting:
+   *  its own Safari view when the setting says so, and otherwise
+   *  whichever browser the phone opens links with. Only the first of
+   *  those can install a configuration profile, which is why
+   *  _inAppSetting() sits above the button and says how to pick it.
    *
    *  One route and no other. Adding a second — a window.open as well,
    *  or a spare link in another scheme — is how a single tap turns

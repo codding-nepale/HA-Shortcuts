@@ -32,6 +32,9 @@ SLOT = "\ufffc"
 # The Home Assistant iOS app. An action an app provides carries that
 # app's bundle identifier, followed by the intent's own identifier.
 HA_APP = "io.robbie.HomeAssistant"
+# The app's own name, which is a fixed thing and not the server's: it
+# says which app the action belongs to. What the *server* is called is
+# whatever this instance was named, and rides in on the shortcut.
 HA_APP_NAME = "Home Assistant"
 # Apple's team identifier for that app, as the Shortcuts app writes it
 # into a shortcut built by hand.
@@ -227,6 +230,12 @@ class Shortcut:
     steps: list[Step] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
     server: str | None = None
+    # What that server is called. Shown in the Shortcuts editor until
+    # the app has been asked to describe the real one, so it costs
+    # nothing to be wrong — and everything to be meaningless. A house
+    # that named its instance should read its own name there, not the
+    # name of the application.
+    server_name: str | None = None
     # The tile's glyph and colour in the Shortcuts app.
     glyph: int = 59511
     colour: int = 4274264319
@@ -262,9 +271,10 @@ class Shortcut:
             built.append(question.action(identifier))
 
         server = self.server or SERVER_ID
+        called = self.server_name or HA_APP_NAME
         for step in self.steps:
             built.append(app_intent(PERFORM_ACTION, {
-                "server": app_entity(server, HA_APP_NAME),
+                "server": app_entity(server, called),
                 # The action is a thing the app owns, not a string:
                 # "<server>::<domain>.<service>" is the identifier it
                 # files them under, and the one it can rebuild an
