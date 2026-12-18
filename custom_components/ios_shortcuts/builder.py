@@ -190,7 +190,14 @@ LABELS = {
     "WFDelayTime": "Seconds",
     "WFInput": "Input",
     "WFNumberValue": "Number",
+    "WFSpeakTextLanguage": "Language",
+    "WFSpeakTextPitch": "Pitch",
+    "WFSpeakTextRate": "Speed",
+    "WFSpeakTextVoice": "Voice",
+    "WFSpeakTextWait": "Wait until it has finished",
+    "WFText": "Text",
     "WFTextActionText": "Text",
+    "WFTextSeparator": "Separator",
     "WFVariableName": "Variable name",
     "action": "Action",
     "camera": "Camera",
@@ -254,6 +261,30 @@ def _summary(value: Any) -> str:
     if isinstance(value, bytes):
         return f"{len(value)} bytes"
     return str(value)[:80]
+
+
+def flow_of(action: dict[str, Any]) -> dict[str, Any] | None:
+    """Whether this action opens, divides or closes a block.
+
+    An If is three actions, not one: an opening, sometimes an
+    Otherwise, and a close, all three carrying the same grouping
+    identifier. The same goes for a Repeat and for a menu. Those two
+    keys are structural — changing either is how a block ends up
+    without its other half — so they are not offered for editing,
+    but what they say is how the panel can lay the list out the way
+    the Shortcuts app does rather than as twenty actions in a row.
+    """
+    parameters = action.get("WFWorkflowActionParameters")
+    if not isinstance(parameters, dict):
+        return None
+    mode = parameters.get("WFControlFlowMode")
+    if not isinstance(mode, int) or isinstance(mode, bool):
+        return None
+    group = parameters.get("GroupingIdentifier")
+    return {
+        "mode": int(mode),
+        "group": str(group)[:64] if isinstance(group, str) else "",
+    }
 
 
 def settings_of(action: dict[str, Any],

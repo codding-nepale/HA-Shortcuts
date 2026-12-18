@@ -24,7 +24,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .builder import STRUCTURAL, carried, settings_of
+from .builder import STRUCTURAL, carried, flow_of, settings_of
 from .const import STORAGE_KEY, STORAGE_VERSION
 
 # A Home Assistant service name: "domain.service".
@@ -257,6 +257,12 @@ class Step:
             kept = carried(self.data.get("plist"))
             written["fields"] = settings_of(
                 kept, self.data.get("set")) if kept else []
+            # Whether this action opens, divides or closes a block,
+            # so that the panel can lay a shortcut out as the shape
+            # it is rather than as a column of twenty equals.
+            flow = flow_of(kept) if kept else None
+            if flow:
+                written["flow"] = flow
         return written
 
 

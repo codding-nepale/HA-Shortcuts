@@ -21,6 +21,8 @@
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "";
 const WORDING_URL =
   `./translations.js${VERSION ? `?v=${encodeURIComponent(VERSION)}` : ""}`;
+const NAMES_URL =
+  `./actions.js${VERSION ? `?v=${encodeURIComponent(VERSION)}` : ""}`;
 
 // Fetched as an errand, and deliberately not waited for here.
 //
@@ -43,6 +45,17 @@ const WORDING = import(WORDING_URL).then(
   // Left for the panel to say out loud rather than thrown into the
   // console: every label falls back to its own key below, which is
   // ugly, readable, and reportable.
+  () => {},
+);
+
+// What the Shortcuts app calls its own actions: three hundred-odd
+// names, in a file of their own so that this one stays readable.
+// Fetched the same way and just as softly — without it an action
+// shows the name worked out from its identifier, which is a little
+// worse and not worth a blank page.
+let catalogue = {};
+import(NAMES_URL).then(
+  (module) => { catalogue = module.ACTION_NAMES || {}; },
   () => {},
 );
 
@@ -324,6 +337,25 @@ const STYLE = `
           color: var(--secondary-text-color); }
   .fixed-value { font-size: .9rem; overflow-wrap: anywhere;
           color: var(--primary-text-color); opacity: .75; }
+  /* An action inside a block. The line down its left says which
+     block it is inside, which an indent alone does not. */
+  .action.inside { position: relative; }
+  .action.inside::before { content: ""; position: absolute;
+          inset-block: -6px; inset-inline-start: -10px; width: 2px;
+          border-radius: 2px;
+          background: var(--divider-color, #e0e0e0); }
+
+  /* Adding one. A row of chips, each the colour of the thing it
+     adds, rather than five buttons that all look the same. */
+  .adding { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  .chip { width: auto; margin: 0; padding: 7px 12px; border-radius: 999px;
+          font-size: .85rem; font-weight: 600; border: 1px solid
+          var(--kind-colour, var(--primary-color, #03a9f4));
+          background: transparent;
+          color: var(--kind-colour, var(--primary-color, #03a9f4)); }
+  .chip:hover { background: var(--kind-colour, var(--primary-color));
+          color: var(--text-primary-color, #fff); }
+
   .inline { display: flex; gap: 8px; align-items: flex-end; }
   .inline > div { flex: 1; }
   .inline > button { flex: 0 0 auto; }
@@ -437,60 +469,19 @@ const APPLE_VOICES = {
   "zh-TW": ["Meijia"],
 };
 
-/* What the Shortcuts app calls the actions it ships with. An
- * identifier is what the file holds; a name is what the person who
- * built the shortcut saw on screen, and that is what belongs at the
- * top of a card. These are Apple's own names, left in English the way
- * Apple's documentation has them. */
-const NATIVE_ACTIONS = {
-  "alert": "Show Alert",
-  "appearance": "Set Appearance",
-  "ask": "Ask for Input",
-  "base64encode": "Base64 Encode",
-  "bluetooth.set": "Set Bluetooth",
-  "cellulardata.set": "Set Cellular Data",
-  "choosefrommenu": "Choose from Menu",
-  "comment": "Comment",
-  "conditional": "If",
-  "date": "Date",
-  "delay": "Wait",
-  "detect.text": "Get Text from Input",
-  "dnd.set": "Set Focus",
-  "downloadurl": "Get Contents of URL",
-  "exit": "Stop This Shortcut",
-  "flashlight": "Set Flashlight",
-  "format.date": "Format Date",
-  "getbatterylevel": "Battery Level",
-  "getclipboard": "Get Clipboard",
-  "gettext": "Text",
-  "getvariable": "Get Variable",
-  "hash": "Hash",
-  "lowpowermode.set": "Set Low Power Mode",
-  "math": "Calculate",
-  "notification": "Show Notification",
-  "nothing": "Do Nothing",
-  "number": "Number",
-  "openapp": "Open App",
-  "openurl": "Open URLs",
-  "playmusic": "Play Music",
-  "repeat.count": "Repeat",
-  "repeat.each": "Repeat with Each",
-  "runworkflow": "Run Shortcut",
-  "setbrightness": "Set Brightness",
-  "setclipboard": "Copy to Clipboard",
-  "setvariable": "Set Variable",
-  "setvolume": "Set Volume",
-  "showresult": "Show Result",
-  "speaktext": "Speak Text",
-  "takescreenshot": "Take Screenshot",
-  "text.combine": "Combine Text",
-  "text.replace": "Replace Text",
-  "text.split": "Split Text",
-  "url": "URL",
-  "wifi.set": "Set Wi-Fi",
+const HA_APP = "io.robbie.HomeAssistant.";
+
+/* The three parts of a block, by the action that makes it. A block is
+ * an opening, sometimes a middle, and a close — and the Shortcuts app
+ * names each part rather than repeating the action's name three
+ * times over. */
+const FLOW_PARTS = {
+  "conditional": ["If", "Otherwise", "End If"],
+  "repeat.count": ["Repeat", "", "End Repeat"],
+  "repeat.each": ["Repeat with Each", "", "End Repeat"],
+  "choosefrommenu": ["Choose from Menu", "Option", "End Menu"],
 };
 
-const HA_APP = "io.robbie.HomeAssistant.";
 
 /** What to call an action at the top of its card. */
 function actionName(label) {
@@ -504,14 +495,74 @@ function actionName(label) {
       .replace(/(?<=[a-z0-9])(?=[A-Z])/g, " ");
     return `Home Assistant · ${bare}`;
   }
-  if (NATIVE_ACTIONS[raw]) return NATIVE_ACTIONS[raw];
-  // Anything else: make it readable rather than leave it machinery.
-  return raw
-    .replace(/^is\.workflow\.actions\./, "")
+  const bare = raw.replace(/^is\.workflow\.actions\./, "");
+  // `hasOwnProperty`, not a plain lookup: the identifier comes off a
+  // phone, and an action calling itself "constructor" would otherwise
+  // be named after a function.
+  const named = own(catalogue, bare);
+  if (typeof named === "string") return named;
+  // Not in the catalogue — a newer action, or one belonging to an app
+  // this end has never met. Made readable rather than left as
+  // machinery, which is all the catalogue does anyway.
+  return bare
     .split(".")
     .map((piece) => piece.replace(/(?<=[a-z0-9])(?=[A-Z])/g, " "))
     .map((piece) => piece.charAt(0).toUpperCase() + piece.slice(1))
     .join(" · ");
+}
+
+/** What to call one part of a block: If, Otherwise, End If. */
+function flowName(label, mode) {
+  const bare = String(label || "").replace(/^is\.workflow\.actions\./, "");
+  const named = actionName(label);
+  const parts = own(FLOW_PARTS, bare)
+    || [named, `${named} · otherwise`, `End ${named}`];
+  return parts[mode] || named;
+}
+
+/* Which settings of an action hold a language or a voice, whoever
+ * wrote that action. Apple's own are `WFSpeakTextLanguage` and
+ * `WFSpeakTextVoice`; an app adding its own tends to call them the
+ * same thing, and anything ending that way is treated as one. */
+/** A table's own entry for a key, and nothing a prototype offers. */
+function own(table, key) {
+  return Object.prototype.hasOwnProperty.call(table, key)
+    ? table[key] : undefined;
+}
+
+function saysLanguage(key) {
+  return /language$/i.test(String(key || ""));
+}
+
+function saysVoice(key) {
+  return /voice$/i.test(String(key || ""));
+}
+
+/* How an If compares. Apple writes the comparison as a number, and
+ * four of these are vouched for by shortcuts on phones here: 4 for
+ * is, 2 for greater than, 99 for contains — which this integration
+ * has been writing into its own reporting shortcut since the start —
+ * and the rest from the published tables. An unknown number keeps
+ * its number: a comparison picked wrongly is a shortcut that does
+ * the opposite of what it says. */
+const COMPARISONS = [
+  [4, "Is"],
+  [5, "Is not"],
+  [99, "Contains"],
+  [999, "Does not contain"],
+  [8, "Begins with"],
+  [9, "Ends with"],
+  [2, "Is greater than"],
+  [3, "Is greater than or equal to"],
+  [0, "Is less than"],
+  [1, "Is less than or equal to"],
+  [1003, "Is between"],
+  [100, "Has any value"],
+  [101, "Has no value"],
+];
+
+function saysComparison(key) {
+  return String(key || "") === "WFCondition";
 }
 
 /** The identifier Apple writes for one of the built-in voices. */
@@ -677,8 +728,12 @@ class IosShortcutsPanel extends HTMLElement {
    *  What it was is shown; what can be changed is a box, and what
    *  cannot — an entity, a picture, another action's output — is
    *  named and left alone. Only the difference is kept, in `over`,
-   *  so an action nobody touched goes back out byte for byte. */
-  _settingOf(field, over) {
+   *  so an action nobody touched goes back out byte for byte.
+   *
+   *  `around` is what the rest of the same action holds, which is
+   *  how a voice knows which language to offer voices for and what
+   *  words to try them on. */
+  _settingOf(field, over, around = null) {
     const row = this._node("div", { className: "setting-row" });
     // A yes-or-no carries its own name beside the box; everything
     // else wants it above.
@@ -707,6 +762,20 @@ class IosShortcutsPanel extends HTMLElement {
       return row;
     }
 
+    if (field.type === "number" && saysComparison(field.key)) {
+      const known = COMPARISONS.some(([value]) => value === now);
+      const choices = COMPARISONS.map(([value, shown]) => ({
+        value: String(value), label: shown,
+      }));
+      if (!known) {
+        choices.unshift({ value: String(now), label: `${now}` });
+      }
+      row.append(this._select(
+        "", String(now), choices,
+        (value) => { lay(Number(value)); this._render(); }));
+      return row;
+    }
+
     if (field.type === "number") {
       const input = this._node("input");
       input.type = "number";
@@ -723,6 +792,46 @@ class IosShortcutsPanel extends HTMLElement {
 
     if (field.type === "text") {
       const text = String(now ?? "");
+
+      // A language and a voice are a language and a voice whoever
+      // wrote the action. Carried through or written here, neither
+      // is a string somebody should have to type: `fr-FR` and
+      // `com.apple.ttsbundle.…` belong in the file, not on screen.
+      if (saysLanguage(field.key)) {
+        const empty = had === ""
+          ? [{ value: "", label: this._words.speak_same_as_phone }] : [];
+        row.append(this._select(
+          "", text, empty.concat(this._tongues(text)),
+          (value) => { lay(value); this._render(); }));
+        return row;
+      }
+
+      if (saysVoice(field.key)) {
+        const tongue = String(around?.language || "");
+        const empty = had === ""
+          ? [{ value: "", label: this._words.speak_same_as_phone }] : [];
+        const line = this._node("div", { className: "inline" });
+        line.append(this._select(
+          "", text, empty.concat(this._voicesFor(tongue, text)),
+          (value) => { lay(value); this._render(); }));
+        if (window.speechSynthesis) {
+          line.append(this._node("button", {
+            className: "quiet", text: this._words.speak_try,
+            onClick: () => this._sayOutLoud({
+              text: around?.text, language: tongue, voice: text,
+              rate: around?.rate, pitch: around?.pitch,
+            }),
+          }));
+        }
+        row.append(line);
+        if (this._voiceNote) {
+          row.append(this._node("div", {
+            className: "muted", text: this._voiceNote,
+          }));
+        }
+        return row;
+      }
+
       const input = this._node(text.length > 60 ? "textarea" : "input");
       input.value = text;
       input.addEventListener("input", () => lay(input.value));
@@ -1949,7 +2058,14 @@ class IosShortcutsPanel extends HTMLElement {
     const words = this._words;
     const chosen = this._hass?.services?.[step.domain]?.[step.service];
     if (step.kind === "keep") {
-      return `${words.kind_keep} · ${actionName(step.label)}`.trim();
+      // A block's parts are named the way the Shortcuts app names
+      // them — If, Otherwise, End If — and saying "kept as it is"
+      // in front of that would only be in the way.
+      if (step.flow) return flowName(step.label, step.flow.mode);
+      // Named as the Shortcuts app names it. That it is carried
+      // rather than written here is said by its colour and by the
+      // line under its settings, not by a prefix on every one.
+      return actionName(step.label) || words.kind_keep;
     }
     if (step.kind && step.kind !== "call") {
       return words[`kind_${step.kind}`] || step.kind;
@@ -1986,8 +2102,23 @@ class IosShortcutsPanel extends HTMLElement {
         }));
       }
       const over = data.set || (data.set = {});
+      // What the action holds as a whole, so that a setting which
+      // needs another one — a voice needing to know the language,
+      // and the words to try itself on — can reach it.
+      const held = (test) => {
+        const found = fields.find((one) => test(one.key));
+        if (!found) return undefined;
+        return Object.prototype.hasOwnProperty.call(over, found.key)
+          ? over[found.key] : found.value;
+      };
+      const around = {
+        language: held(saysLanguage),
+        text: held((key) => /text$/i.test(key)),
+        rate: held((key) => /rate$/i.test(key)),
+        pitch: held((key) => /pitch$/i.test(key)),
+      };
       for (const field of fields) {
-        holder.append(this._settingOf(field, over));
+        holder.append(this._settingOf(field, over, around));
       }
       return holder;
     }
@@ -2082,11 +2213,15 @@ class IosShortcutsPanel extends HTMLElement {
 
   /** One action in the list: what it is, what to point it at, what to
    *  set, and the way out to the JSON underneath. */
-  _actionCard(draft, step, index) {
+  _actionCard(draft, step, index, depth = 0) {
     const words = this._words;
     const services = this._hass?.services || {};
     const kind = step.kind || "call";
     const card = this._node("div", { className: `action block-${kind}` });
+    if (depth) {
+      card.style.marginInlineStart = `${Math.min(depth, 8) * 18}px`;
+      card.classList.add("inside");
+    }
 
     const head = this._node("div", { className: "between" });
     const chosen = services[step.domain]?.[step.service];
@@ -2232,31 +2367,37 @@ class IosShortcutsPanel extends HTMLElement {
     // 2 — what it does: as many actions as wanted, in order, each
     //     picked from what this server actually has.
     const list = this._node("div");
+    // How deep in the blocks each action sits. A shortcut written on
+    // the phone is full of them — an If is the commonest action there
+    // is — and twenty cards in a flat column say nothing about which
+    // of them run only sometimes. Indented, the shape is the shape
+    // the Shortcuts app shows.
+    let depth = 0;
     draft.steps.forEach((step, index) => {
-      list.append(this._actionCard(draft, step, index));
+      const mode = step.flow ? step.flow.mode : null;
+      if (mode === 2 || mode === 1) depth = Math.max(0, depth - 1);
+      list.append(this._actionCard(draft, step, index, depth));
+      if (mode === 0 || mode === 1) depth = Math.min(8, depth + 1);
     });
     // One button per sort of step. The phone's own actions are here
     // rather than behind a menu because a shortcut that only ever
     // calls Home Assistant is not a shortcut anybody writes: it says
     // something, it waits, then it asks the house to do a thing.
-    const adding = this._node("div", { className: "row" });
-    adding.append(this._node("button", {
-      className: "quiet",
-      text: words.add_action,
-      onClick: () => {
-        draft.steps.push(this._blankStep());
-        this._render();
-      },
-    }));
-    for (const kind of ["text", "speak", "wait", "notify"]) {
-      adding.append(this._node("button", {
-        className: "quiet",
-        text: words[`add_${kind}`],
+    const adding = this._node("div", { className: "adding" });
+    const offer = (kind, text) => {
+      const chip = this._node("button", {
+        className: `chip block-${kind}`,
+        text: `＋ ${text}`,
         onClick: () => {
-          draft.steps.push(this._blankStep(kind));
+          draft.steps.push(this._blankStep(kind === "call" ? undefined : kind));
           this._render();
         },
-      }));
+      });
+      adding.append(chip);
+    };
+    offer("call", words.add_action);
+    for (const kind of ["text", "speak", "wait", "notify"]) {
+      offer(kind, words[`add_${kind}`]);
     }
     list.append(adding);
     this._step(flow, 2, words.step_actions, list);
@@ -2304,6 +2445,10 @@ class IosShortcutsPanel extends HTMLElement {
             // what they hold. Read-only: it is the server's reading
             // of the action, and goes nowhere on the way back.
             fields: one.fields || [],
+            // Whether this action opens, divides or closes a block.
+            // Read-only, like the settings: it is the server's
+            // reading of the action and goes nowhere on the way back.
+            flow: one.flow || null,
             // Copied a level deeper than the rest: editing a setting
             // writes into `set`, and that must not reach back into
             // the list this was opened from.
@@ -2382,7 +2527,8 @@ class IosShortcutsPanel extends HTMLElement {
     };
     if (kind === "call") return step.action || "";
     if (kind === "keep") {
-      return `${words.kind_keep} · ${actionName(step.label)}`;
+      if (step.flow) return flowName(step.label, step.flow.mode);
+      return actionName(step.label) || words.kind_keep;
     }
     if (kind === "wait") return `${words.kind_wait} · ${data.seconds ?? ""}s`;
     if (kind === "notify") {

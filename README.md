@@ -239,13 +239,22 @@ is dropped for being unfamiliar, because a recipe that dropped an
 action would delete it from the phone.
 
 Kept is not frozen, though. Such an action is named the way the
-Shortcuts app names it — *Set Focus*, *Home Assistant · Switch* — and
-its settings are laid out underneath: a word is a box, a number is a
-number, a yes-or-no is a tick. Anything that points at something else
-— an entity, a picture, another action's output — is shown and left
-alone, because this end has no sound way to offer you a different
-one. Only what you actually change is recorded; an action you do not
-touch goes back out byte for byte.
+Shortcuts app names it — *Set Focus*, *Combine Text*, *Home Assistant ·
+Switch*, from a table of better than three hundred — and its settings
+are laid out underneath: a word is a box, a number is a number, a
+yes-or-no is a tick, a language or a voice is a list. Anything that
+points at something else — an entity, a picture, another action's
+output — is shown and left alone, because this end has no sound way to
+offer you a different one. Only what you actually change is recorded;
+an action you do not touch goes back out byte for byte.
+
+**Blocks read as blocks.** An *If* is three actions in the file — an
+opening, an *Otherwise*, an *End If* — and a shortcut written on a
+phone is full of them. The editor draws them the way the Shortcuts app
+does: named part by part, with everything inside indented under its
+own line, however deep it goes. A condition is a list of comparisons
+rather than the number Apple writes for one, so *Is greater than* says
+so instead of saying `2`.
 
 The questions are asked **once, at the start**, before any action runs.
 So one answer can feed several actions, and Siri holds a single
@@ -536,6 +545,11 @@ committed here, and documented here.
   and libzbitmap — all MIT.
 - [libplist](https://github.com/libimobiledevice/libplist), LGPL-2.1,
   built from a pinned commit.
+- The names the editor shows for Apple's own actions were assembled
+  against the public catalogue in
+  [viticci/shortcuts-playground-plugin](https://github.com/viticci/shortcuts-playground-plugin),
+  which lists the identifiers the Shortcuts app ships with. The names
+  themselves are Apple's.
 - The idea of generating `.shortcut` files from a server comes from
   [johnpc/shortcuts](https://github.com/johnpc/shortcuts); none of its
   code is used here.
