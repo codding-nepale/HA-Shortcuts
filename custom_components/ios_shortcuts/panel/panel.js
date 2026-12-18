@@ -2955,6 +2955,107 @@ class IosShortcutsPanel extends HTMLElement {
     return row;
   }
 
+  /** The shortcuts changed here since the phone last said what it
+   *  carries — which is exactly the set the server refuses to
+   *  overwrite when the phone reports, and exactly the set somebody
+   *  has to install for the two to agree again. */
+  _behind() {
+    const phone = (this._status?.devices || [])
+      .find((one) => one.id === this._phoneId);
+    const said = Date.parse(phone?.reported_at || "");
+    if (!Number.isFinite(said)) return [];
+    // The ones handed over since this page was opened are not offered
+    // again. The phone cannot say it took them until it next reports,
+    // and offering the same fourteen a second time would read as
+    // nothing having happened. A reload asks again from scratch.
+    const handed = this._handed || new Set();
+    return this._items.filter((one) => {
+      if (handed.has(one.id)) return false;
+      const touched = Date.parse(one.modified || one.created || "");
+      return Number.isFinite(touched) && touched > said;
+    });
+  }
+
+  /** One button for the lot of them, taken one at a time.
+   *
+   *  iOS asks before it adds a shortcut, every single time: nothing
+   *  here can put fourteen on a phone without fourteen taps, and a
+   *  button claiming otherwise would be a lie. What it can do is
+   *  remember the place in the queue — hand one over, and when the
+   *  phone comes back from the Shortcuts app, offer the next. */
+  _behindCard(waiting) {
+    const words = this._words;
+    const card = this._node("div", { className: "card aside" });
+    const queue = this._sending;
+    card.append(this._node("h2", { text: words.behind_title }));
+    card.append(this._node("p", {
+      className: "muted", text: words.behind_about,
+    }));
+
+    const holder = this._node("div");
+    const hand = async (item, button) => {
+      button.disabled = true;
+      try {
+        if (ON_APPLE_MOBILE && IN_COMPANION_APP) {
+          await this._deliver(item.id);
+        } else {
+          await this._showLink(holder, item.id);
+        }
+        this._handed = this._handed || new Set();
+        this._handed.add(item.id);
+        this._sending = {
+          ids: queue ? queue.ids : waiting.map((one) => one.id),
+          at: (queue ? queue.at : 0) + 1,
+        };
+      } catch (error) {
+        holder.replaceChildren(this._node("p", {
+          className: "error", text: this._message(error),
+        }));
+      } finally {
+        button.disabled = false;
+        this._render();
+      }
+    };
+
+    if (!queue) {
+      card.append(this._node("button", {
+        text: `${words.behind_all} (${waiting.length})`,
+        onClick: (event) => hand(waiting[0], event.currentTarget),
+      }));
+      card.append(holder);
+      return card;
+    }
+
+    // Named by what is left rather than by what was sent: a column of
+    // ticks nobody needs, against the one name that matters next.
+    const left = queue.ids
+      .map((id) => this._items.find((one) => one.id === id))
+      .filter(Boolean);
+    const next = left[queue.at];
+    card.append(this._node("p", {
+      className: "progress",
+      text: `${queue.at} / ${queue.ids.length}`
+        + (next ? ` · ${next.name}` : ""),
+    }));
+    if (next) {
+      card.append(this._node("button", {
+        text: words.behind_next,
+        onClick: (event) => hand(next, event.currentTarget),
+      }));
+    } else {
+      card.append(this._node("p", {
+        className: "muted", text: words.behind_done,
+      }));
+      card.append(this._node("button", {
+        className: "quiet",
+        text: words.behind_close,
+        onClick: () => { this._sending = null; this._render(); },
+      }));
+    }
+    card.append(holder);
+    return card;
+  }
+
   _list() {
     const words = this._words;
     const card = this._node("div", { className: "card" });
@@ -3203,6 +3304,14 @@ class IosShortcutsPanel extends HTMLElement {
       root.append(this._editor());
     } else {
       root.append(this._actionsCard(phone));
+    }
+
+    // What the phone is missing, before the list it is missing it
+    // from. One edited shortcut is a button on its own row; several
+    // is a chore, and a chore is worth a button of its own.
+    const waiting = this._draft ? [] : this._behind();
+    if (waiting.length > 1 || this._sending) {
+      root.append(this._behindCard(waiting));
     }
 
     root.append(this._list());
