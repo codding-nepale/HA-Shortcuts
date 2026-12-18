@@ -1582,14 +1582,28 @@ class IosShortcutsPanel extends HTMLElement {
       throw new Error(`The server answered ${response.status}.`);
     }
     const blob = await response.blob();
-    // The name travels in the header; a blob has none of its own.
-    const offered = /filename="([^"]+)"/.exec(
-      response.headers.get("Content-Disposition") || "");
+    // The name travels in the header; a blob has none of its own. And
+    // the name matters: iOS calls the shortcut it imports after the
+    // file. The header says it twice — plainly for anything old, and
+    // as the characters really are — so the second form is read
+    // first, or every accent arrives as a dash.
+    const said = response.headers.get("Content-Disposition") || "";
+    const exact = /filename\*=UTF-8''([^;]+)/i.exec(said);
+    const plain = /filename="([^"]+)"/.exec(said);
+    let offered = "";
+    if (exact) {
+      try {
+        offered = decodeURIComponent(exact[1].trim());
+      } catch (error) {
+        offered = "";
+      }
+    }
+    if (!offered && plain) offered = plain[1];
     const href = URL.createObjectURL(blob);
     try {
       const anchor = this._node("a");
       anchor.href = href;
-      anchor.download = offered ? offered[1] : "shortcut.shortcut";
+      anchor.download = offered || "shortcut.shortcut";
       // Never added to the document: the click is all that is needed,
       // and the panel's own markup stays as it was.
       anchor.click();

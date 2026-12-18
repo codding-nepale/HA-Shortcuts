@@ -240,16 +240,48 @@ def to_shortcut(definition: Definition, called: str = "") -> builder.Shortcut:
     )
 
 
+# What may not go into the name of a file this server hands over: the
+# two characters that would end the header's own quoting, the three
+# that make a path out of a name, and the shell of punctuation that
+# some filesystem somewhere still refuses. Everything else printable
+# stays as it is — a name in Devanagari is made of marks that are not
+# letters by themselves, and an allowlist of letters eats it alive.
+UNSAFE_IN_NAME = frozenset('"\\/;:*?<>|')
+
+
 def _filename(name: str) -> str:
     """A safe name, rebuilt rather than passed through.
 
     A name chosen elsewhere has no business in a response header: only
-    harmless characters survive.
+    harmless characters survive. Spaces are among them — iOS names the
+    shortcut it imports after the file, so turning them into dashes
+    renamed every shortcut this server ever handed over, and left the
+    phone reporting back a name this end had never heard of.
+
+    What does not survive: quotes and backslashes, which would end the
+    header's own quoting, and anything unprintable, which is how a
+    newline gets into a response.
     """
     safe = "".join(
-        c if c.isalnum() or c in "-_" else "-" for c in name.strip()
-    ).strip("-")
+        "-" if c in UNSAFE_IN_NAME else c
+        for c in name.strip() if c.isprintable()
+    )
+    safe = re.sub(r"\s+", " ", safe).strip(" -.")
     return safe[:60] or "shortcut"
+
+
+def _disposition(name: str) -> str:
+    """The header that names the file being handed over.
+
+    Twice: once in plain ASCII for anything old, and once as the
+    characters actually are. A name with an accent in it reads as
+    written on every browser since 2012, and as its nearest ASCII
+    on whatever does not know the longer form.
+    """
+    safe = f"{_filename(name)}.shortcut"
+    plain = safe.encode("ascii", "replace").decode("ascii").replace("?", "-")
+    return (f'attachment; filename="{plain}"; '
+            f"filename*=UTF-8''{quote(safe, safe='')}")
 
 
 class StatusView(HomeAssistantView):
@@ -448,9 +480,7 @@ class FileView(HomeAssistantView):
             body=signed,
             headers={
                 "Content-Type": "application/octet-stream",
-                "Content-Disposition":
-                    f'attachment; filename="{_filename(definition.name)}'
-                    '.shortcut"',
+                "Content-Disposition": _disposition(definition.name),
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'; sandbox",
                 "Cache-Control": "no-store",
@@ -510,8 +540,7 @@ class InventoryView(HomeAssistantView):
             body=signed,
             headers={
                 "Content-Type": "application/octet-stream",
-                "Content-Disposition":
-                    f'attachment; filename="{REPORT_NAME}.shortcut"',
+                "Content-Disposition": _disposition(REPORT_NAME),
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'; sandbox",
                 "Cache-Control": "no-store",
