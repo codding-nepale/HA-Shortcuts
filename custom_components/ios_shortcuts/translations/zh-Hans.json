@@ -31,6 +31,16 @@
           "description": "哪台 iPhone 在请求。不清楚就留空。"
         }
       }
+    },
+    "inventory_link": {
+      "name": "获取汇报快捷指令的链接",
+      "description": "返回一个快捷指令的链接；在 iPhone 上运行它，就会把该手机上的快捷指令列表告诉 Home Assistant。",
+      "fields": {
+        "device": {
+          "name": "设备",
+          "description": "这份汇报说的是哪台 iPhone。"
+        }
+      }
     }
   }
 }

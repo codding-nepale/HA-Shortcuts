@@ -13,3 +13,11 @@ certificate_link:
       example: 4f2c9a1be730
       selector:
         text:
+
+inventory_link:
+  fields:
+    device:
+      required: true
+      example: 4f2c9a1be730
+      selector:
+        text:

@@ -338,6 +338,67 @@ def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
     }
 
 
+# The other intent this integration uses: firing an event, whose two
+# parameters are plain strings. Same rule as "Perform action" — the
+# identifier is the older SiriKit intent's class name.
+FIRE_EVENT = "FireEventIntent"
+
+
+def inventory(event: str, device: str,
+              called: str = "") -> list[dict[str, Any]]:
+    """A shortcut that tells Home Assistant what is on this phone.
+
+    iOS offers nobody a list of the shortcuts installed on a device —
+    not this integration, not any app. The one thing that can read
+    that list is a shortcut, from inside the Shortcuts app, using
+    Apple's own "Get My Shortcuts". So the list is not fetched; it is
+    reported, by a shortcut the phone runs.
+
+    Each action takes the one before it as its input, which is what
+    the Shortcuts app does when actions are simply laid out in order.
+    The names are base64-encoded before they go anywhere near the
+    event: a shortcut called `Papa's "quick" lights` would otherwise
+    walk straight through the JSON the event carries.
+    """
+    names = str(uuid.uuid4())
+    encoded = str(uuid.uuid4())
+    return [
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": str(uuid.uuid4())},
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getitemname",
+            "WFWorkflowActionParameters": {"UUID": names},
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.text.combine",
+            "WFWorkflowActionParameters": {
+                "UUID": str(uuid.uuid4()),
+                "WFTextSeparator": "New Lines",
+            },
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.base64encode",
+            "WFWorkflowActionParameters": {
+                "UUID": encoded,
+                "WFEncodeMode": "Encode",
+                # One line, so that what arrives is one value.
+                "WFBase64LineBreakMode": "None",
+            },
+        },
+        app_intent(FIRE_EVENT, {
+            "server": app_entity(SERVER_ID, called or HA_APP_NAME),
+            "eventName": event,
+            "eventData": token_text([
+                '{"device": "', device, '", "names": "',
+                (encoded, "Base64 Encoded"),
+                '"}',
+            ]),
+        }),
+    ]
+
+
 def plist_bytes(content: dict[str, Any]) -> bytes:
     """The .shortcut file, as an XML plist.
 

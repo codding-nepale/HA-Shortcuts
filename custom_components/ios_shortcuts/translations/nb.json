@@ -31,6 +31,16 @@
           "description": "Hvilken iPhone som spør. La det stå tomt hvis du ikke vet."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Hent lenke til rapporteringssnarveien",
+      "description": "Returnerer lenken til en snarvei som, kjørt på iPhonen, forteller Home Assistant hvilke snarveier som ligger der.",
+      "fields": {
+        "device": {
+          "name": "Enhet",
+          "description": "Hvilken iPhone rapporten gjelder."
+        }
+      }
     }
   }
 }

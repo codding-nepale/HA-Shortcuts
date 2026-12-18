@@ -231,9 +231,40 @@ Press **Create**, then **Install on iPhone**. On the phone the link
 opens the Shortcuts app directly; on a computer you get a QR code to
 point the phone's camera at. The link is good for fifteen minutes.
 
+## What is already on the phone
+
+The panel can also show the shortcuts that are *on* an iPhone — all of
+them, not just the ones built here.
+
+It has to be asked for, and it cannot be taken. iOS shows that list to
+nobody: not to this integration, not to any app, by design. The one
+thing allowed to read it is a shortcut, from inside the Shortcuts app.
+So the list is not fetched, it is reported.
+
+In the **On this phone** card, tap **Install the reporting shortcut**
+and run it once. It reads the list with Apple's own *Get My Shortcuts*,
+joins the names, and fires an event back through the companion app —
+no HTTP request, no token on the phone, the same route every other
+action here uses. The names travel base64-encoded, because a shortcut
+may be called anything at all, quotation marks and newlines included.
+
+Run it again whenever the answer should be refreshed: by hand, by Siri,
+or from an automation on the phone — a personal automation on *When I
+open Shortcuts*, say, or simply on a time of day.
+
+```yaml
+# what arrives, once the phone has run it
+trigger:
+  - trigger: event
+    event_type: ios_shortcuts_inventory
+```
+
+Two hundred names are kept per phone, and the newest report replaces
+the one before it.
+
 ## From automations and scripts
 
-Two actions, both returning a response:
+Three actions, all returning a response:
 
 ```yaml
 action: ios_shortcuts.link
@@ -244,8 +275,10 @@ response_variable: result
 
 `result.link` is a signed, short-lived URL to the built and signed
 file. `ios_shortcuts.certificate_link` returns one for the certificate
-page — handy for sending to a phone by notification rather than reading
-a URL off a screen.
+page, and `ios_shortcuts.inventory_link` — which wants a `device` —
+returns one for the reporting shortcut above. All three are handy for
+sending to a phone by notification rather than reading a URL off a
+screen.
 
 Both are useful with the companion app's notification action:
 
@@ -273,6 +306,7 @@ except where noted.
 | `PUT` | `definitions/{id}` | Replaces one |
 | `DELETE` | `definitions/{id}` | Removes one |
 | `GET` | `preview/{id}` | The plist that would be sent, in the clear |
+| `GET` | `inventory?device={id}` | The signed shortcut that reports what is on that phone |
 | `GET` | `file/{id}` | The signed `.shortcut` — reached by signed link |
 | `GET` | `install` | The page Safari opens, which fetches the profile — reached by signed link |
 | `GET` | `profile` | The certificate profile itself — reached by signed link |

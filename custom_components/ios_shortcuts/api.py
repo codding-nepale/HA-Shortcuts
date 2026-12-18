@@ -37,8 +37,9 @@ except ImportError:  # pragma: no cover - older Home Assistant
 
 from . import builder, page, profile, signing
 from .const import (
-    CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, PROFILE_LINK_LIFETIME,
-    URL_API, URL_DEVICES, URL_FILE, URL_INSTALL, URL_PROFILE, URL_STATUS,
+    CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_INVENTORY,
+    PROFILE_LINK_LIFETIME, URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
+    URL_INVENTORY, URL_PROFILE, URL_STATUS,
 )
 from .identity import Identity
 from .store import (
@@ -163,6 +164,9 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
             "trusted_at": device.trusted_at if device else "",
             "how": device.how if device else "",
             "profile_at": device.profile_at if device else "",
+            # What that phone last reported is on it, if it ever has.
+            "shortcuts": list(device.shortcuts) if device else [],
+            "reported_at": device.reported_at if device else "",
         })
     # The ones that are ready first: on a phone, that is the one the
     # panel should be defaulting to.
@@ -425,6 +429,52 @@ class FileView(HomeAssistantView):
         )
 
 
+class InventoryView(HomeAssistantView):
+    """The shortcut that reports what is already on a phone.
+
+    Not a stored recipe: it is built from scratch for one phone, whose
+    identifier it carries, so that what comes back can be filed
+    against the right one.
+    """
+
+    url = URL_INVENTORY
+    name = f"api:{DOMAIN}:inventory"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        store = _store(request)
+        if not store.certificate_installed:
+            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
+
+        device_id = request.query.get("device", "")
+        known = {one["id"]: one["name"] for one in phones(hass)}
+        if not DEVICE_PATTERN.match(device_id) or device_id not in known:
+            return web.Response(
+                status=404, text="No such phone is registered here.")
+
+        body = builder.plist_bytes(builder.shortcut_plist(
+            builder.inventory(
+                EVENT_INVENTORY, device_id, server_name(hass))))
+        try:
+            signed = await signing.sign(body, _identity(request))
+        except signing.SigningError as error:
+            _LOGGER.error("Could not sign the inventory shortcut: %s", error)
+            return web.Response(status=500, text=f"Signing failed: {error}")
+
+        return web.Response(
+            body=signed,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition":
+                    'attachment; filename="Report my shortcuts.shortcut"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Cache-Control": "no-store",
+            },
+        )
+
+
 class ProfileView(HomeAssistantView):
     """The configuration profile carrying the root certificate.
 
@@ -555,5 +605,5 @@ class PreviewView(HomeAssistantView):
 def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
-                 InstallView(), PreviewView()):
+                 InstallView(), PreviewView(), InventoryView()):
         hass.http.register_view(view)

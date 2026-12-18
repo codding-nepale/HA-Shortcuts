@@ -31,6 +31,16 @@
           "description": "Qual iPhone está a pedir. Deixe vazio se não souber."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Obter o link do atalho de relatório",
+      "description": "Retorna o link de um atalho que, executado no iPhone, informa ao Home Assistant quais atalhos estão nele.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "Sobre qual iPhone será o relatório."
+        }
+      }
     }
   }
 }

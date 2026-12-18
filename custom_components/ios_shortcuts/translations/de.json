@@ -31,6 +31,16 @@
           "description": "Welches iPhone fragt. Leer lassen, wenn es nicht bekannt ist."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Link zum Melde-Kurzbefehl abrufen",
+      "description": "Gibt den Link zu einem Kurzbefehl zurück, der auf dem iPhone ausgeführt Home Assistant mitteilt, welche Kurzbefehle darauf liegen.",
+      "fields": {
+        "device": {
+          "name": "Gerät",
+          "description": "Um welches iPhone es in der Meldung geht."
+        }
+      }
     }
   }
 }

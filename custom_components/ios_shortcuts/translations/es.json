@@ -31,6 +31,16 @@
           "description": "Qué iPhone lo pide. Déjalo vacío si no lo sabes."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Obtener el enlace del atajo de informe",
+      "description": "Devuelve el enlace de un atajo que, al ejecutarse en el iPhone, le dice a Home Assistant qué atajos hay en él.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "De qué iPhone hablará el informe."
+        }
+      }
     }
   }
 }

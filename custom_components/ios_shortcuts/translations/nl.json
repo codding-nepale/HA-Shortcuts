@@ -31,6 +31,16 @@
           "description": "Welke iPhone het vraagt. Laat leeg als je het niet weet."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Link naar de rapportage-opdracht ophalen",
+      "description": "Geeft de link naar een opdracht die, uitgevoerd op de iPhone, Home Assistant vertelt welke opdrachten erop staan.",
+      "fields": {
+        "device": {
+          "name": "Apparaat",
+          "description": "Over welke iPhone het rapport gaat."
+        }
+      }
     }
   }
 }

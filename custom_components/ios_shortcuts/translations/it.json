@@ -31,6 +31,16 @@
           "description": "Quale iPhone lo chiede. Lascia vuoto se non lo sai."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Ottieni il collegamento al comando di rapporto",
+      "description": "Restituisce il collegamento a un comando rapido che, eseguito sull'iPhone, dice a Home Assistant quali comandi ci sono.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "Di quale iPhone parlerà il rapporto."
+        }
+      }
     }
   }
 }

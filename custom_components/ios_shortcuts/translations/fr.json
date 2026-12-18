@@ -31,6 +31,16 @@
           "description": "Quel iPhone le demande. Laissez vide si vous ne savez pas."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Obtenir le lien du raccourci de rapport",
+      "description": "Renvoie le lien d'un raccourci qui, lancé sur l'iPhone, indique à Home Assistant quels raccourcis s'y trouvent.",
+      "fields": {
+        "device": {
+          "name": "Appareil",
+          "description": "De quel iPhone parlera le rapport."
+        }
+      }
     }
   }
 }

@@ -11,8 +11,10 @@ certificate does, and a certificate is public by nature.
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
+from binascii import Error as BinasciiError
 from datetime import timedelta
 from pathlib import Path
 
@@ -29,7 +31,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import (
-    HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse,
+    Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse,
 )
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -38,8 +40,8 @@ from homeassistant.loader import async_get_integration
 
 from . import api, identity as identity_module, prover
 from .const import (
-    DOMAIN, IDENTITY_DIR, LINK_LIFETIME, PANEL, PANEL_DIR, URL_FILE,
-    URL_INSTALL,
+    DOMAIN, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME, PANEL,
+    PANEL_DIR, URL_FILE, URL_INSTALL, URL_INVENTORY,
 )
 from .store import ShortcutStore
 
@@ -59,7 +61,20 @@ CERTIFICATE_LINK_SCHEMA = validation.Schema({
     validation.Optional("device"): str,
 })
 
+SERVICE_INVENTORY_LINK = "inventory_link"
+INVENTORY_LINK_SCHEMA = validation.Schema({
+    # Which phone is to report. Its identifier is baked into the
+    # shortcut, so what comes back can be filed against it.
+    validation.Required("device"): str,
+})
+
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
+
+# Names reported in one go, and how long one may be. The shortcut
+# sends what Apple's own action gave it; this end still decides what
+# it is willing to keep.
+MAX_REPORTED_NAMES = 200
+MAX_REPORTED_BYTES = 40000
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -158,8 +173,32 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             "valid_seconds": LINK_LIFETIME,
         }
 
+    async def inventory_link(call: ServiceCall) -> ServiceResponse:
+        """Return the link that installs the reporting shortcut.
+
+        That shortcut is what reads the phone's own list of shortcuts:
+        iOS offers it to nobody else, and a shortcut running inside
+        the Shortcuts app is the only thing that can see it.
+        """
+        if DOMAIN not in hass.data:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+
+        device = call.data.get("device", "")
+        if not DEVICE_PATTERN.match(device):
+            raise ServiceValidationError(f"'{device}' is not a device id.")
+
+        return {
+            "link": await _signed(f"{URL_INVENTORY}?device={device}", call),
+            "valid_seconds": LINK_LIFETIME,
+        }
+
     hass.services.async_register(
         DOMAIN, SERVICE_LINK, link, schema=LINK_SCHEMA,
+        supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(
+        DOMAIN, SERVICE_INVENTORY_LINK, inventory_link,
+        schema=INVENTORY_LINK_SCHEMA,
         supports_response=SupportsResponse.ONLY)
     hass.services.async_register(
         DOMAIN, SERVICE_CERTIFICATE_LINK, certificate_link,
@@ -196,6 +235,42 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # The check answers on the house network only, and losing it costs
     # a convenience rather than a feature: the panel keeps its button.
     hass.data[DOMAIN]["prover"] = await prover.start(hass, identity)
+
+    async def reported(event: Event) -> None:
+        """A phone saying what is installed on it.
+
+        Fired by a shortcut running there, through the companion
+        app's own connection. Everything in it is treated as coming
+        from outside, because it is: the phone is told which device
+        it is, and nothing stops that being edited.
+        """
+        data = event.data if isinstance(event.data, dict) else {}
+        device = str(data.get("device", ""))
+        if not DEVICE_PATTERN.match(device):
+            return
+        # Only a phone Home Assistant itself knows about, so that an
+        # event cannot invent devices to fill the store with.
+        if device not in {one["id"] for one in api.phones(hass)}:
+            _LOGGER.debug("Inventory for an unknown phone, ignored")
+            return
+
+        packed = str(data.get("names", ""))[:MAX_REPORTED_BYTES]
+        try:
+            # Base64, because a shortcut may be called anything at
+            # all — quotation marks and newlines included — and the
+            # event carries its data as JSON.
+            text = base64.b64decode(packed, validate=True).decode(
+                "utf-8", "replace")
+        except (ValueError, BinasciiError):
+            _LOGGER.warning("A phone reported a list that is not base64")
+            return
+
+        names = [one.strip() for one in text.splitlines()]
+        await store.record_inventory(
+            device, [one for one in names if one][:MAX_REPORTED_NAMES])
+
+    entry.async_on_unload(
+        hass.bus.async_listen(EVENT_INVENTORY, reported))
 
     api.register(hass)
 

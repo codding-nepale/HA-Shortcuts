@@ -31,6 +31,16 @@
           "description": "Hvilken iPhone der spørger. Lad feltet stå tomt, hvis du ikke ved det."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Hent link til rapporteringsgenvejen",
+      "description": "Returnerer link til en genvej, der kørt på iPhonen fortæller Home Assistant, hvilke genveje der ligger på den.",
+      "fields": {
+        "device": {
+          "name": "Enhed",
+          "description": "Hvilken iPhone rapporten handler om."
+        }
+      }
     }
   }
 }

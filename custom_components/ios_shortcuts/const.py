@@ -19,6 +19,14 @@ URL_STATUS = f"{URL_API}/status"
 # Safari and nowhere else.
 URL_INSTALL = f"{URL_API}/install"
 URL_DEVICES = f"{URL_API}/devices"
+# The shortcut that reports what is already on a phone.
+URL_INVENTORY = f"{URL_API}/inventory"
+
+# The event that shortcut fires. iOS lets nobody read the list of
+# shortcuts on a device, so the list is not fetched: a shortcut on the
+# phone reads it with Apple's own "Get My Shortcuts" and fires this,
+# through the companion app's authenticated connection.
+EVENT_INVENTORY = f"{DOMAIN}_inventory"
 
 # The trust check. A phone that completes a TLS handshake with a
 # certificate issued by this installation's own root has installed

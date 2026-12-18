@@ -31,6 +31,16 @@
           "description": "Ktorý iPhone sa pýta. Nechajte prázdne, ak to neviete."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Získať odkaz na hlásiacu skratku",
+      "description": "Vráti odkaz na skratku, ktorá po spustení na iPhone povie Home Assistantu, aké skratky sú na ňom.",
+      "fields": {
+        "device": {
+          "name": "Zariadenie",
+          "description": "Ktorého iPhonu sa hlásenie týka."
+        }
+      }
     }
   }
 }

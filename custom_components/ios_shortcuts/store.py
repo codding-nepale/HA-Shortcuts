@@ -46,6 +46,12 @@ MAX_STEPS = 20
 # cannot quietly fill the storage file with them.
 MAX_DEVICES = 25
 
+# How many shortcut names a phone may report. A phone with more than
+# this many is a phone whose list was never going to be read anyway,
+# and the cap is what stops the report being a way to write megabytes
+# into the storage file.
+MAX_REPORTED = 200
+
 # How a device came to be trusted: the check answered, or someone
 # said so.
 BY_CHECK = "checked"
@@ -77,6 +83,10 @@ class Device:
     profile_at: str = ""
     trusted_at: str = ""
     how: str = ""
+    # What the phone last said is on it, and when it said so. Reported
+    # by a shortcut running there: iOS tells nobody otherwise.
+    shortcuts: list[str] = field(default_factory=list)
+    reported_at: str = ""
 
     @property
     def trusted(self) -> bool:
@@ -90,6 +100,11 @@ class Device:
             profile_at=str(raw.get("profile_at", "")),
             trusted_at=str(raw.get("trusted_at", "")),
             how=str(raw.get("how", "")),
+            shortcuts=[
+                _clean(one, MAX_NAME)
+                for one in raw.get("shortcuts", [])
+            ][:MAX_REPORTED],
+            reported_at=str(raw.get("reported_at", "")),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -411,6 +426,20 @@ class ShortcutStore:
                     trusted_at=device.trusted_at, how=device.how)
             else:
                 self._certificate_installed = True
+        await self._save()
+
+    async def record_inventory(self, ident: str,
+                               names: list[str]) -> None:
+        """What a phone says is installed on it.
+
+        Replaces the previous answer rather than adding to it: the
+        report is the whole list every time, so anything missing from
+        it has been deleted on the phone.
+        """
+        device = self._record(ident)
+        cleaned = [_clean(one, MAX_NAME) for one in names]
+        device.shortcuts = [one for one in cleaned if one][:MAX_REPORTED]
+        device.reported_at = _now()
         await self._save()
 
     async def mark_profile_sent(self, ident: str, name: str = "") -> None:

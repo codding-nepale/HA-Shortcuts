@@ -31,6 +31,16 @@
           "description": "Which iPhone is asking. Leave it empty if you do not know."
         }
       }
+    },
+    "inventory_link": {
+      "name": "Get a link to the reporting shortcut",
+      "description": "Returns a link to a shortcut that, when run on the iPhone, tells Home Assistant which shortcuts are on it.",
+      "fields": {
+        "device": {
+          "name": "Device",
+          "description": "Which iPhone the report will be about."
+        }
+      }
     }
   }
 }
