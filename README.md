@@ -576,6 +576,135 @@ given came from the source beside it and nothing else.
 There is **no CI in this repository**. The binaries are built here,
 committed here, and documented here.
 
+## Contributing
+
+Pull requests and issues are welcome. The most useful help, in order:
+a shortcut this end refused that it should have kept, wording in a
+language you actually speak, and one of the phone's own actions whose
+settings are missing or wrong.
+
+### Reporting something
+
+Say what Home Assistant and iOS you are on, what you did, and what
+happened instead. When the panel refuses something it says why in one
+line — quote that line; it names the action and the reason.
+
+**Do not attach a shortcut file.** One holds your entity ids, your
+server identifier and often the names of rooms and people. Describe
+the action instead, or paste the single plist action with the values
+replaced. The same goes for logs: `ios_shortcuts` lines are safe, the
+URLs around them are not.
+
+### What is where
+
+| File | What it does |
+| --- | --- |
+| `api.py` | Every HTTP endpoint, and the signed links |
+| `store.py` | What a recipe is, and what is refused before it is stored |
+| `builder.py` | A recipe turned into Shortcuts actions |
+| `reader.py` | A shortcut off the phone turned back into a recipe |
+| `natives.py` + `panel/natives.json` | Which settings each of the phone's own actions takes |
+| `signing.py`, `identity.py`, `profile.py`, `prover.py` | The certificate, the signing, and the trust check |
+| `page.py` + `page_strings.json` | The install page the phone opens |
+| `panel/panel.js` | The whole editor |
+| `panel/translations.js` | Its wording, in fifteen languages |
+| `panel/actions.js` | What the Shortcuts app calls its own actions |
+| `translations/*.json` | Home Assistant's own strings: the config flow, the services |
+| `bin/` + `tools/build-signer/` | The signer, and the build that produced it |
+
+### Running it from a clone
+
+Copy or symlink `custom_components/ios_shortcuts` into your Home
+Assistant's `config/custom_components/`, restart, and the panel is
+served straight from `panel/`.
+
+The panel's files are fetched with `?v=<version>` and Home Assistant
+serves them with a year of caching, so **bump `version` in
+`manifest.json`** whenever you touch one — otherwise your browser
+keeps the old file and the new wording reads as blank labels. A hard
+reload does for a quick look; a release needs the bump.
+
+`python3 tools/try-signing.py` builds and signs one shortcut without
+Home Assistant at all, which is the fastest way to tell a signing
+problem from an integration problem.
+
+### Before you open a pull request
+
+There is no CI here, so run the checks yourself:
+
+```bash
+python3 -m py_compile custom_components/ios_shortcuts/*.py
+node --check custom_components/ios_shortcuts/panel/panel.js
+node --check custom_components/ios_shortcuts/panel/translations.js
+node --check custom_components/ios_shortcuts/panel/actions.js
+python3 -c "import json;json.load(open('custom_components/ios_shortcuts/panel/natives.json'))"
+```
+
+And keep two rules, which are what let this integration install
+anywhere: **`requirements` in `manifest.json` stays empty** — nothing
+here needs a package Home Assistant does not already have — and
+nothing new reaches the Shortcuts file without being bounded in
+`store.py` first. A value that comes from a browser and ends up in a
+file somebody installs is checked before it gets there, every time.
+
+### Wording
+
+Three places hold it: `panel/translations.js` for the editor,
+`translations/*.json` for Home Assistant's own dialogs,
+`page_strings.json` for the install page. All three carry the same
+fifteen languages, and a key that is missing in one of them falls back
+to English — which is to say it looks finished and is not. If you add
+a key, add it in all fifteen; if you only speak one of them, fix that
+one and say so, and the rest can follow.
+
+### Adding one of the phone's own actions
+
+`panel/natives.json` is a table of `identifier → settings`:
+
+```json
+"is.workflow.actions.setvolume": [
+  { "k": "WFVolume", "l": "Volume", "t": "number" },
+  { "k": "WFVolumeSetting", "l": "Volume Setting", "t": "words" }
+]
+```
+
+`k` is the key exactly as the Shortcuts app writes it, `l` the label
+shown in the editor, and `t` one of `words` (text a variable may be
+put inside), `text` (a plain string), `number` (add `"w": 1` for a
+whole one), `switch`, or `choice` with its values in `c`.
+
+**Take the key from a real shortcut, not from a guess.** Build the
+action on a phone and let the phone report it — the editor then shows
+that action carried through, with every setting named exactly as the
+file names it. That is the shortest route and it needs nothing but
+this integration.
+
+With an unsigned plist in hand, this prints the same thing:
+
+```bash
+python3 -c "import plistlib,sys;[print(a['WFWorkflowActionIdentifier'], \
+  dict(a['WFWorkflowActionParameters'])) \
+  for a in plistlib.load(open(sys.argv[1],'rb'))['WFWorkflowActions']]" shortcut.plist
+```
+
+A `.shortcut` shared from an iPhone is a signed archive rather than a
+plist, so that command will not read one directly.
+
+A key that a phone wrote is a key a phone reads. A key that sounds
+right writes an action that does nothing, and nothing on the phone
+will say why. Settings that hold something this end cannot offer — an
+album, a content filter, another action's output — are better left out
+of the table than half-written: Shortcuts omits every default, so an
+action with fewer settings here is still a working action.
+
+### The signing binaries
+
+Please do not commit one. They are built by
+`tools/build-signer/build-all.sh` from the source in the same
+directory, and `bin/SHA256SUMS` is what says the file in the
+repository came from it. A binary without that chain is a binary
+nobody can check.
+
 ## Credits and licences
 
 - The signer is [shortcut-sign](https://github.com/0xilis/shortcut-sign)
