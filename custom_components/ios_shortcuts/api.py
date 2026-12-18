@@ -19,6 +19,7 @@ import logging
 import re
 from datetime import timedelta
 from typing import Any
+from urllib.parse import quote
 
 from aiohttp import web
 
@@ -37,9 +38,10 @@ except ImportError:  # pragma: no cover - older Home Assistant
 
 from . import builder, page, profile, signing
 from .const import (
-    CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_INVENTORY,
-    PROFILE_LINK_LIFETIME, URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
-    URL_INVENTORY, URL_PROFILE, URL_STATUS,
+    CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
+    EVENT_INVENTORY, PROFILE_LINK_LIFETIME, REPORT_NAME, URL_API,
+    URL_DEVICES, URL_FILE, URL_IMPORTER, URL_INSTALL, URL_INVENTORY,
+    URL_PROFILE, URL_REFRESH, URL_STATUS,
 )
 from .identity import Identity
 from .store import (
@@ -65,6 +67,11 @@ CERTIFICATE_REQUIRED = (
     "Install and trust the signing certificate on your iPhone first. "
     "iOS refuses a shortcut whose signature it cannot check."
 )
+
+# What the import shortcut asks on the phone. It is written into the
+# shortcut rather than shown by the panel, so it stays in the one
+# language the shortcuts themselves are written in.
+CHOOSE_PROMPT = "Which shortcut should Home Assistant take a copy of?"
 
 
 def _part(request: web.Request, name: str) -> Any:
@@ -177,6 +184,9 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
             # What that phone last reported is on it, if it ever has.
             "shortcuts": list(device.shortcuts) if device else [],
             "reported_at": device.reported_at if device else "",
+            # Why the last shortcut it handed over was turned away, if
+            # it was. The shortcut on the phone cannot say so itself.
+            "trouble": device.trouble if device else "",
         })
     # The ones that are ready first: on a phone, that is the one the
     # panel should be defaulting to.
@@ -477,12 +487,190 @@ class InventoryView(HomeAssistantView):
             headers={
                 "Content-Type": "application/octet-stream",
                 "Content-Disposition":
-                    'attachment; filename="Report my shortcuts.shortcut"',
+                    f'attachment; filename="{REPORT_NAME}.shortcut"',
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'; sandbox",
                 "Cache-Control": "no-store",
             },
         )
+
+
+class ImporterView(HomeAssistantView):
+    """The shortcut that hands one of a phone's shortcuts back.
+
+    The reporting shortcut says which Home Assistant shortcuts are on
+    a phone. This one fetches a chosen one whole, so that it can be
+    edited here — including one built on the phone, which this end has
+    never seen, and one built by a version of this integration that
+    the Shortcuts app no longer recognises.
+    """
+
+    url = URL_IMPORTER
+    name = f"api:{DOMAIN}:importer"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        store = _store(request)
+        if not store.certificate_installed:
+            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
+
+        device_id = request.query.get("device", "")
+        known = {one["id"]: one["name"] for one in phones(hass)}
+        if not DEVICE_PATTERN.match(device_id) or device_id not in known:
+            return web.Response(
+                status=404, text="No such phone is registered here.")
+
+        body = builder.plist_bytes(builder.shortcut_plist(
+            builder.importer(EVENT_IMPORT, device_id, CHOOSE_PROMPT,
+                             server_name(hass))))
+        try:
+            signed = await signing.sign(body, _identity(request))
+        except signing.SigningError as error:
+            _LOGGER.error("Could not sign the import shortcut: %s", error)
+            return web.Response(status=500, text=f"Signing failed: {error}")
+
+        return web.Response(
+            body=signed,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition":
+                    'attachment; filename="Send a shortcut to Home '
+                    'Assistant.shortcut"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Cache-Control": "no-store",
+            },
+        )
+
+
+# What the nudge says on the phone. Short, because a notification is
+# read on a lock screen, and in the language the server was set to —
+# this one is written by Home Assistant rather than by the panel, so
+# the panel's language is not the one to use.
+NUDGE = {
+    "en": ("iOS Shortcuts", "Tap to send back what is on this phone."),
+    "fr": ("Raccourcis iOS", "Touchez pour renvoyer ce qu'il y a sur ce téléphone."),
+    "de": ("iOS-Kurzbefehle", "Tippen, um zu melden, was auf diesem Telefon ist."),
+    "es": ("Atajos de iOS", "Toca para enviar lo que hay en este teléfono."),
+    "it": ("Comandi rapidi iOS", "Tocca per rimandare cosa c'è su questo telefono."),
+    "nl": ("iOS-opdrachten", "Tik om terug te sturen wat op deze telefoon staat."),
+    "pt": ("Atalhos do iOS", "Toque para enviar o que há neste telefone."),
+    "pl": ("Skróty iOS", "Dotknij, aby odesłać to, co jest na tym telefonie."),
+    "cs": ("Zkratky iOS", "Klepnutím pošlete zpět, co je v tomto telefonu."),
+    "sk": ("Skratky iOS", "Klepnutím pošlete späť, čo je v tomto telefóne."),
+    "da": ("iOS-genveje", "Tryk for at sende tilbage, hvad der er på denne telefon."),
+    "nb": ("iOS-snarveier", "Trykk for å sende tilbake hva som er på denne telefonen."),
+    "sv": ("iOS-genvägar", "Tryck för att skicka tillbaka vad som finns på telefonen."),
+    "ru": ("Команды iOS", "Нажмите, чтобы отправить, что есть на этом телефоне."),
+    "zh-Hans": ("iOS 快捷指令", "轻点即可把这台手机上的内容发回来。"),
+}
+
+
+def _notifier(hass: HomeAssistant, device_id: str) -> str | None:
+    """Which notify action reaches that phone, if any.
+
+    The companion app registers one per phone, named after the name
+    the phone gave at registration. That name is not always the one
+    the device registry shows — somebody may have renamed it since —
+    so the registration is what gets asked.
+    """
+    from homeassistant.helpers import device_registry
+    from homeassistant.util import slugify
+
+    registry = device_registry.async_get(hass)
+    device = registry.async_get(device_id)
+    if device is None:
+        return None
+
+    if hasattr(device, "config_entry_id"):
+        held = [device.config_entry_id] if device.config_entry_id else []
+    else:  # Home Assistant before 2026.8
+        held = list(device.config_entries)
+
+    names: list[str] = []
+    for entry_id in held:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain != APP_DOMAIN:
+            continue
+        for key in ("device_name", "name"):
+            called = entry.data.get(key)
+            if called:
+                names.append(str(called))
+    # Last resort, for a registration that named itself nothing: the
+    # name the registry shows. It is usually the same string.
+    names.extend(
+        one for one in (device.name_by_user, device.name) if one)
+
+    for called in names:
+        # Home Assistant slugs the name, then slugs the service built
+        # from it. Doing the same twice here is what matches.
+        service = slugify(f"{APP_DOMAIN}_{slugify(called)}")
+        if hass.services.has_service("notify", service):
+            return service
+    return None
+
+
+class Unreachable(Exception):
+    """No notification can be delivered to that phone."""
+
+
+async def nudge(hass: HomeAssistant, device_id: str) -> None:
+    """Put the tap-to-report notification on one phone.
+
+    Home Assistant cannot run anything on an iPhone, and nothing it
+    sends can. What it can do is put a notification there whose tap
+    opens the Shortcuts app on that one shortcut — one tap, on the
+    phone, by whoever is holding it. That is as close to a refresh
+    button as iOS allows anybody, and it is close enough to be worth
+    a button and an automation.
+    """
+    service = _notifier(hass, device_id)
+    if service is None:
+        raise Unreachable(
+            "Home Assistant has no way to notify that phone. Sign in to "
+            "the companion app on it and allow notifications.")
+
+    spoken = hass.config.language or "en"
+    title, message = (
+        NUDGE.get(spoken)
+        or NUDGE.get(spoken.split("-")[0])
+        or NUDGE["en"])
+    await hass.services.async_call("notify", service, {
+        "title": title,
+        "message": message,
+        "data": {
+            # Apple's own scheme for running a shortcut by name. The
+            # app hands a link it cannot open itself to iOS, which is
+            # exactly what is wanted here.
+            "url": f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}",
+            "push": {"interruption-level": "passive"},
+        },
+    }, blocking=True)
+
+
+class RefreshView(HomeAssistantView):
+    """The panel's button behind the notification above."""
+
+    url = URL_REFRESH
+    name = f"api:{DOMAIN}:refresh"
+
+    async def post(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        body = _json_body(await request.json())
+        device_id = str(body.get("device", ""))
+        known = {one["id"] for one in phones(hass)}
+        if not DEVICE_PATTERN.match(device_id) or device_id not in known:
+            return self.json(
+                {"error": "No such phone is registered here."},
+                status_code=404)
+
+        try:
+            await nudge(hass, device_id)
+        except Unreachable as missing:
+            return self.json({"error": str(missing)}, status_code=409)
+        return self.json({"sent": True})
 
 
 class ProfileView(HomeAssistantView):
@@ -615,5 +803,6 @@ class PreviewView(HomeAssistantView):
 def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
-                 InstallView(), PreviewView(), InventoryView()):
+                 InstallView(), PreviewView(), InventoryView(),
+                 ImporterView(), RefreshView()):
         hass.http.register_view(view)

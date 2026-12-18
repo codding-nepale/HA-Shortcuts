@@ -84,6 +84,14 @@ const CERTIFICATE = "certificate";
 // stored, so there is no identifier to file it under.
 const INVENTORY = "inventory";
 
+// And the one that brings a shortcut back off the phone, for the
+// same reason.
+const IMPORTER = "importer";
+
+// The two of them, wherever the difference does not matter: both are
+// built on demand, and both are about one phone.
+const PER_PHONE = new Set([INVENTORY, IMPORTER]);
+
 // How long a fetched link is treated as still good. They last fifteen
 // minutes; ten leaves room for the trip through Safari.
 const LINK_FRESH_MS = 10 * 60 * 1000;
@@ -101,6 +109,13 @@ const CHECK_TIMEOUT_MS = 4000;
 // somebody installs a profile, which is not something that happens
 // twice a second.
 const CHECK_AGAIN_MS = 60 * 1000;
+
+// After the notification goes out, somebody has to pick the phone up
+// and tap it. These two put a minute on that wait before the panel
+// gives up watching -- the report lands whenever it lands, and shows
+// on the next visit regardless.
+const NUDGE_WAIT_MS = 5000;
+const NUDGE_TRIES = 12;
 
 // How the trust check reports itself when it was the one that
 // answered. The server knows the same word.
@@ -225,7 +240,7 @@ const STYLE = `
   button[disabled] { opacity: .5; cursor: not-allowed; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .between { display: flex; justify-content: space-between;
-             align-items: center; gap: 12px; }
+             align-items: center; gap: 12px; flex-wrap: wrap; }
   label { display: block; margin: 12px 0 4px; font-size: .85rem;
           color: var(--secondary-text-color); }
   input, textarea, select { width: 100%; box-sizing: border-box; font: inherit;
@@ -296,6 +311,10 @@ class IosShortcutsPanel extends HTMLElement {
     this._phoneId = null;
     this._checkedAt = 0;
     this._checking = false;
+    // A report has been asked for and not come back yet, and what to
+    // say about it meanwhile.
+    this._nudging = false;
+    this._nudged = "";
     // "", "trusted" or "silent" — what the last knock came back with.
     this._checkResult = "";
   }
@@ -560,6 +579,50 @@ class IosShortcutsPanel extends HTMLElement {
     await this._refresh();
   }
 
+  /** Ask the phone to report, and watch for the answer.
+   *
+   *  Nothing here runs anything on the phone. The server puts a
+   *  notification on it; tapping that is what runs the shortcut. So
+   *  this button sends, says it sent, and then keeps an eye out for
+   *  the report for about a minute. */
+  async _nudge(phone) {
+    const words = this._words;
+    if (this._nudging) return;
+
+    this._nudging = true;
+    this._nudged = "";
+    this._error = "";
+    this._render();
+
+    const before = phone.reported_at || "";
+    try {
+      await this._hass.callApi(
+        "POST", "ios_shortcuts/refresh", { device: phone.id });
+    } catch (error) {
+      this._error = this._message(error);
+      this._nudging = false;
+      this._render();
+      return;
+    }
+    this._nudged = words.nudge_sent;
+    this._render();
+
+    for (let tries = 0; tries < NUDGE_TRIES; tries += 1) {
+      await new Promise((done) => window.setTimeout(done, NUDGE_WAIT_MS));
+      // The panel was closed while waiting; there is nothing left to
+      // draw on and no reason to keep asking.
+      if (!this.isConnected) return;
+      await this._refresh();
+      if ((this._phone()?.reported_at || "") !== before) {
+        this._nudged = words.nudge_back;
+        break;
+      }
+      this._nudged = words.nudge_sent;
+    }
+    this._nudging = false;
+    this._render();
+  }
+
   _when(iso) {
     const moment = new Date(iso);
     if (Number.isNaN(moment.getTime())) return iso;
@@ -689,8 +752,8 @@ class IosShortcutsPanel extends HTMLElement {
       // The reporting shortcut needs to know which phone it reports
       // on, and _fetchLink is the one that knows which phone is being
       // looked at.
-      const url = shortcutId === INVENTORY
-        ? await this._fetchLink(INVENTORY)
+      const url = PER_PHONE.has(shortcutId)
+        ? await this._fetchLink(shortcutId)
         : await this._signedLink(shortcutId);
       this._renderLink(holder, url, note);
     } catch (error) {
@@ -735,11 +798,11 @@ class IosShortcutsPanel extends HTMLElement {
   }
 
   async _signedLink(shortcutId, device = null) {
-    const [service, data] = shortcutId === INVENTORY
+    const [service, data] = PER_PHONE.has(shortcutId)
       // The phone it is meant to report on is written into the
       // shortcut itself, so the answer says which phone it came from
       // without this end having to take the phone's word for it.
-      ? ["inventory_link", { device }]
+      ? [`${shortcutId}_link`, { device }]
       : shortcutId
         ? ["link", { shortcut: shortcutId }]
         // The device rides inside the signature, so the server can
@@ -812,7 +875,7 @@ class IosShortcutsPanel extends HTMLElement {
   }
 
   async _fetchLink(key) {
-    const url = key === CERTIFICATE || key === INVENTORY
+    const url = key === CERTIFICATE || PER_PHONE.has(key)
       ? await this._signedLink(key === CERTIFICATE ? null : key, this._phoneId)
       : await this._signedLink(key);
     this._links.set(key, { url, at: Date.now() });
@@ -1612,6 +1675,62 @@ class IosShortcutsPanel extends HTMLElement {
     }
   }
 
+  /** One recipe, with everything that can be done to it.
+   *
+   *  The same row serves the list of what this server offers and the
+   *  list of what a phone is actually carrying. A shortcut on the
+   *  phone is not a different kind of thing from the recipe behind
+   *  it, and offering less there would be the whole complaint. */
+  _itemRow(item, label = "") {
+    const words = this._words;
+    const row = this._node("div", { className: "item" });
+    const head = this._node("div", { className: "between" });
+    const left = this._node("div");
+    left.append(this._node("div", { text: item.name }));
+    // Every action it runs, in order: a shortcut is a list now, and
+    // showing only the first would hide most of what it does.
+    for (const step of (item.steps?.length
+      ? item.steps : [{ action: item.action }])) {
+      left.append(this._node("code", { text: step.action }));
+    }
+    head.append(left);
+
+    const holder = this._node("div");
+    const buttons = this._node("div", { className: "row" });
+    if (ON_APPLE_MOBILE) {
+      // Same detour as the certificate: a file fetched inside the
+      // app's web view arrives with a parameter the link was not
+      // signed for, and is refused.
+      buttons.append(this._opener(item.id, holder, label));
+    } else {
+      buttons.append(this._node("button", {
+        text: label || words.install,
+        onClick: () => this._showLink(holder, item.id),
+      }));
+    }
+    buttons.append(this._node("button", {
+      className: "quiet",
+      text: words.edit,
+      onClick: () => this._edit(item),
+    }));
+    buttons.append(this._node("button", {
+      className: "danger",
+      text: words.remove,
+      onClick: () => this._remove(item),
+    }));
+    head.append(buttons);
+    row.append(head);
+
+    if (item.questions?.length) {
+      row.append(this._node("div", {
+        className: "muted",
+        text: item.questions.map((q) => q.prompt).join(" · "),
+      }));
+    }
+    row.append(holder);
+    return row;
+  }
+
   _list() {
     const words = this._words;
     const card = this._node("div", { className: "card" });
@@ -1622,54 +1741,25 @@ class IosShortcutsPanel extends HTMLElement {
     }
 
     for (const item of this._items) {
-      const row = this._node("div", { className: "item" });
-      const head = this._node("div", { className: "between" });
-      const left = this._node("div");
-      left.append(this._node("div", { text: item.name }));
-      // Every action it runs, in order: a shortcut is a list now, and
-      // showing only the first would hide most of what it does.
-      for (const step of (item.steps?.length
-        ? item.steps : [{ action: item.action }])) {
-        left.append(this._node("code", { text: step.action }));
-      }
-      head.append(left);
-
-      const holder = this._node("div");
-      const buttons = this._node("div", { className: "row" });
-      if (ON_APPLE_MOBILE) {
-        // Same detour as the certificate: a file fetched inside the
-        // app's web view arrives with a parameter the link was not
-        // signed for, and is refused.
-        buttons.append(this._opener(item.id, holder));
-      } else {
-        buttons.append(this._node("button", {
-          text: words.install,
-          onClick: () => this._showLink(holder, item.id),
-        }));
-      }
-      buttons.append(this._node("button", {
-        className: "quiet",
-        text: words.edit,
-        onClick: () => this._edit(item),
-      }));
-      buttons.append(this._node("button", {
-        className: "danger",
-        text: words.remove,
-        onClick: () => this._remove(item),
-      }));
-      head.append(buttons);
-      row.append(head);
-
-      if (item.questions?.length) {
-        row.append(this._node("div", {
-          className: "muted",
-          text: item.questions.map((q) => q.prompt).join(" · "),
-        }));
-      }
-      row.append(holder);
-      card.append(row);
+      card.append(this._itemRow(item));
     }
     return card;
+  }
+
+  /** Which recipe a reported name belongs to, if any.
+   *
+   *  Importing a shortcut whose name is taken does not replace the
+   *  one already there: iOS keeps both and calls the newcomer
+   *  "Evening 2". So a trailing number is tried as well, or every
+   *  edit would lose its shortcut from this list. */
+  _behind(name) {
+    const folded = String(name).trim().toLowerCase();
+    const plain = folded.replace(/\s+\d+$/, "");
+    for (const item of this._items) {
+      const theirs = String(item.name || "").trim().toLowerCase();
+      if (theirs === folded || theirs === plain) return item;
+    }
+    return null;
   }
 
   /** The green line: which phone is ready, how that was established,
@@ -1699,22 +1789,57 @@ class IosShortcutsPanel extends HTMLElement {
     card.append(this._node("h2", { text: words.on_this_phone }));
 
     const names = Array.isArray(phone.shortcuts) ? phone.shortcuts : [];
+    const when = this._node("div", { className: "between" });
+    when.append(this._node("p", {
+      className: phone.reported_at ? "muted" : "",
+      text: phone.reported_at
+        ? `${words.reported} ${this._when(phone.reported_at)}`
+        : words.not_reported,
+    }));
+    // Only once the phone has the shortcut: before that there is
+    // nothing on it for the notification to open.
     if (phone.reported_at) {
-      card.append(this._node("p", {
-        className: "muted",
-        text: `${words.reported} ${this._when(phone.reported_at)}`,
-      }));
-    } else {
-      card.append(this._node("p", { text: words.not_reported }));
+      const again = this._node("button", {
+        className: "quiet",
+        text: this._nudging ? words.nudge_waiting : words.nudge_button,
+        onClick: () => this._nudge(phone),
+      });
+      again.disabled = this._nudging;
+      when.append(again);
+    }
+    card.append(when);
+    if (this._nudged) {
+      card.append(this._node("p", { className: "muted", text: this._nudged }));
+    }
+    if (phone.reported_at) {
+      card.append(this._node("p", { className: "muted", text: words.nudge_how }));
     }
 
-    if (names.length) {
+    // What came back was turned away. The shortcut on the phone has
+    // no way to say so itself, so this is the only place it shows.
+    if (phone.trouble) {
+      card.append(this._node("p", {
+        className: "error", text: `${words.not_taken} ${phone.trouble}`,
+      }));
+    }
+
+    const strangers = [];
+    for (const name of names) {
+      const item = this._behind(name);
+      if (item) card.append(this._itemRow(item, words.update_on_phone));
+      else strangers.push(name);
+    }
+
+    if (strangers.length) {
+      // On the phone, talking to Home Assistant, and unknown here:
+      // either made on the phone or built by a server this is not.
+      card.append(this._node("p", { className: "muted", text: words.strangers }));
       const list = this._node("ul", { className: "names" });
-      for (const name of names) {
+      for (const name of strangers) {
         list.append(this._node("li", { text: name }));
       }
       card.append(list);
-    } else if (phone.reported_at) {
+    } else if (phone.reported_at && !names.length) {
       // Reported, and empty: a real answer, and a different one from
       // never having asked.
       card.append(this._node("p", { className: "muted", text: words.none_there }));
@@ -1726,15 +1851,22 @@ class IosShortcutsPanel extends HTMLElement {
     const row = this._node("div", { className: "row" });
     if (ON_APPLE_MOBILE) {
       row.append(this._opener(INVENTORY, holder, words.report_button));
+      row.append(this._opener(IMPORTER, holder, words.take_button));
     } else {
       row.append(this._node("button", {
         className: "quiet",
         text: words.report_button,
         onClick: () => this._showLink(holder, INVENTORY, words.report_carry),
       }));
+      row.append(this._node("button", {
+        className: "quiet",
+        text: words.take_button,
+        onClick: () => this._showLink(holder, IMPORTER, words.report_carry),
+      }));
     }
     card.append(row);
     card.append(holder);
+    card.append(this._node("p", { className: "muted", text: words.take_how }));
     return card;
   }
 

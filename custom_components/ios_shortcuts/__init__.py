@@ -38,12 +38,12 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from . import api, identity as identity_module, prover
+from . import api, identity as identity_module, prover, reader
 from .const import (
-    DOMAIN, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME, PANEL,
-    PANEL_DIR, URL_FILE, URL_INSTALL, URL_INVENTORY,
+    DOMAIN, EVENT_IMPORT, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME,
+    PANEL, PANEL_DIR, URL_FILE, URL_IMPORTER, URL_INSTALL, URL_INVENTORY,
 )
-from .store import ShortcutStore
+from .store import Definition, InvalidDefinition, ShortcutStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +68,18 @@ INVENTORY_LINK_SCHEMA = validation.Schema({
     validation.Required("device"): str,
 })
 
+SERVICE_IMPORTER_LINK = "importer_link"
+IMPORTER_LINK_SCHEMA = validation.Schema({
+    # Which phone is handing a shortcut over, for the same reason.
+    validation.Required("device"): str,
+})
+
+SERVICE_REFRESH = "refresh"
+REFRESH_SCHEMA = validation.Schema({
+    # Which phone to ask for a fresh report.
+    validation.Required("device"): str,
+})
+
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
 
 # Names reported in one go, and how long one may be. The shortcut
@@ -75,6 +87,14 @@ DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
 # it is willing to keep.
 MAX_REPORTED_NAMES = 200
 MAX_REPORTED_BYTES = 40000
+
+# And for a whole shortcut coming back. A long one runs to tens of
+# kilobytes before base64 pads it by a third; half a megabyte is far
+# past anything the panel can edit, and still small enough that a
+# phone cannot fill the disk with one event.
+MAX_SOURCE_BYTES = 512000
+MAX_NAME_BYTES = 1000
+MAX_NAME = 100
 
 # Where the companion app files the account a phone was registered
 # under, and the name of that field in the entry it keeps.
@@ -228,12 +248,62 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             "valid_seconds": LINK_LIFETIME,
         }
 
+    async def importer_link(call: ServiceCall) -> ServiceResponse:
+        """Return the link that installs the fetching shortcut.
+
+        The reporting shortcut says which Home Assistant shortcuts a
+        phone carries. This one goes and gets a chosen one whole, so
+        that it can be edited here instead of only listed.
+        """
+        if DOMAIN not in hass.data:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+
+        device = call.data.get("device", "")
+        if not DEVICE_PATTERN.match(device):
+            raise ServiceValidationError(f"'{device}' is not a device id.")
+
+        return {
+            "link": await _signed(f"{URL_IMPORTER}?device={device}", call),
+            "valid_seconds": LINK_LIFETIME,
+        }
+
+    async def refresh(call: ServiceCall) -> None:
+        """Ask one phone to report what it carries, right now.
+
+        Nothing here reaches into the phone. It puts a notification
+        on it whose tap opens the reporting shortcut; somebody still
+        has to tap. Run it on a schedule and the list stays roughly
+        current without anyone remembering to open the panel.
+        """
+        if DOMAIN not in hass.data:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+
+        device = call.data.get("device", "")
+        if not DEVICE_PATTERN.match(device):
+            raise ServiceValidationError(f"'{device}' is not a device id.")
+        if device not in {one["id"] for one in api.phones(hass)}:
+            raise ServiceValidationError(
+                f"'{device}' is not a phone this knows.")
+
+        try:
+            await api.nudge(hass, device)
+        except api.Unreachable as missing:
+            raise ServiceValidationError(str(missing)) from missing
+
     hass.services.async_register(
         DOMAIN, SERVICE_LINK, link, schema=LINK_SCHEMA,
         supports_response=SupportsResponse.ONLY)
     hass.services.async_register(
+        DOMAIN, SERVICE_REFRESH, refresh, schema=REFRESH_SCHEMA)
+    hass.services.async_register(
         DOMAIN, SERVICE_INVENTORY_LINK, inventory_link,
         schema=INVENTORY_LINK_SCHEMA,
+        supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(
+        DOMAIN, SERVICE_IMPORTER_LINK, importer_link,
+        schema=IMPORTER_LINK_SCHEMA,
         supports_response=SupportsResponse.ONLY)
     hass.services.async_register(
         DOMAIN, SERVICE_CERTIFICATE_LINK, certificate_link,
@@ -271,8 +341,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # a convenience rather than a feature: the panel keeps its button.
     hass.data[DOMAIN]["prover"] = await prover.start(hass, identity)
 
-    async def reported(event: Event) -> None:
-        """A phone saying what is installed on it.
+    def _sender(event: Event, about: str) -> str | None:
+        """Which phone an event really came from, or nothing.
 
         Fired by a shortcut running there, through the companion
         app's own connection. Everything in it is treated as coming
@@ -282,12 +352,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data = event.data if isinstance(event.data, dict) else {}
         device = str(data.get("device", ""))
         if not DEVICE_PATTERN.match(device):
-            return
+            return None
         # Only a phone Home Assistant itself knows about, so that an
         # event cannot invent devices to fill the store with.
         if device not in {one["id"] for one in api.phones(hass)}:
-            _LOGGER.debug("Inventory for an unknown phone, ignored")
-            return
+            _LOGGER.debug("%s for an unknown phone, ignored", about)
+            return None
 
         # And only from whoever that phone belongs to. The event says
         # which phone it is about, and nothing stops a phone saying
@@ -299,32 +369,113 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         owner = _owner(hass, device)
         if owner is None:
             _LOGGER.warning(
-                "No account is recorded against that phone, so its "
-                "inventory report could not be checked and was ignored")
-            return
+                "No account is recorded against that phone, so the %s "
+                "it sent could not be checked and was ignored",
+                about.lower())
+            return None
         if event.context.user_id != owner:
             _LOGGER.warning(
-                "An inventory report named a phone it did not come from, "
-                "and was ignored")
+                "A %s named a phone it did not come from, and was "
+                "ignored", about.lower())
+            return None
+        return device
+
+    def _unpacked(packed: str, limit: int) -> bytes | None:
+        """Base64 in, bytes out.
+
+        A shortcut may be called anything at all — quotation marks and
+        newlines included — and its source is a binary file. Either
+        would walk straight out of the JSON an event carries, so both
+        travel encoded.
+        """
+        try:
+            return base64.b64decode(packed[:limit], validate=True)
+        except (ValueError, BinasciiError):
+            return None
+
+    async def reported(event: Event) -> None:
+        """A phone saying which Home Assistant shortcuts are on it."""
+        device = _sender(event, "Inventory report")
+        if device is None:
             return
 
-        packed = str(data.get("names", ""))[:MAX_REPORTED_BYTES]
-        try:
-            # Base64, because a shortcut may be called anything at
-            # all — quotation marks and newlines included — and the
-            # event carries its data as JSON.
-            text = base64.b64decode(packed, validate=True).decode(
-                "utf-8", "replace")
-        except (ValueError, BinasciiError):
+        data = event.data if isinstance(event.data, dict) else {}
+        raw = _unpacked(str(data.get("names", "")), MAX_REPORTED_BYTES)
+        if raw is None:
             _LOGGER.warning("A phone reported a list that is not base64")
             return
 
-        names = [one.strip() for one in text.splitlines()]
+        names = [one.strip() for one in raw.decode("utf-8", "replace")
+                 .splitlines()]
         await store.record_inventory(
             device, [one for one in names if one][:MAX_REPORTED_NAMES])
 
+    async def imported(event: Event) -> None:
+        """A phone handing one of its shortcuts over, whole.
+
+        What comes back is the shortcut's own source. It is read into
+        a recipe like any other — editable, removable, and buildable
+        again — which is the only way to change a shortcut that was
+        made on the phone, or one left over from a version of this
+        integration the Shortcuts app no longer recognises.
+        """
+        device = _sender(event, "Shortcut")
+        if device is None:
+            return
+
+        data = event.data if isinstance(event.data, dict) else {}
+        titled = _unpacked(str(data.get("name", "")), MAX_NAME_BYTES)
+        source = _unpacked(str(data.get("source", "")), MAX_SOURCE_BYTES)
+        if titled is None or source is None:
+            _LOGGER.warning("A phone sent a shortcut that is not base64")
+            return
+
+        # Whatever the phone calls it, printable and on one line: this
+        # name goes into the log, the store and the panel, and a
+        # newline in a log line is somebody else's forged log line.
+        name = "".join(
+            c for c in titled.decode("utf-8", "replace") if c.isprintable()
+        ).strip()[:MAX_NAME] or "Shortcut from this phone"
+        try:
+            read = reader.read(source)
+        except reader.Unreadable as error:
+            _LOGGER.warning(
+                "The shortcut '%s' could not be read back: %s", name, error)
+            await store.note_import(device, f"{name} — {error}")
+            return
+
+        # A second copy of a recipe already here helps nobody: the one
+        # that came back takes the place of the one it came from.
+        existing = next(
+            (one for one in store.all()
+             if one.name.casefold() == name.casefold()), None)
+        definition = Definition.from_dict({
+            "name": name,
+            "steps": read["steps"],
+            "questions": read["questions"],
+        })
+        try:
+            if existing is not None:
+                await store.replace(existing.id, definition)
+            else:
+                await store.add(definition)
+        except InvalidDefinition as error:
+            _LOGGER.warning(
+                "The shortcut '%s' came back in a shape this end will "
+                "not keep: %s", name, error)
+            await store.note_import(device, f"{name} — {error}")
+            return
+
+        await store.note_import(device, "")
+        _LOGGER.info(
+            "Took a copy of '%s' from a phone%s", name,
+            ", and it was built in an older format" if read["outdated"]
+            else "")
+
     entry.async_on_unload(
         hass.bus.async_listen(EVENT_INVENTORY, reported))
+    entry.async_on_unload(
+        hass.bus.async_listen(EVENT_IMPORT, imported))
 
     api.register(hass)
 

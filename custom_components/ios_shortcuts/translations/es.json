@@ -41,6 +41,26 @@
           "description": "De qué iPhone hablará el informe."
         }
       }
+    },
+    "importer_link": {
+      "name": "Obtener el enlace del atajo de recogida",
+      "description": "Devuelve el enlace de un atajo que, al ejecutarse en el iPhone, entrega un atajo elegido a Home Assistant para poder editarlo aquí.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "Qué iPhone entrega el atajo."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Pedir un informe nuevo a un teléfono",
+      "description": "Deja en el iPhone una notificación cuyo toque ejecuta el atajo de informe, para que la lista siga al día aquí. Nada arranca solo en el teléfono: alguien tiene que tocar.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "A qué iPhone se le pide."
+        }
+      }
     }
   }
 }

@@ -41,6 +41,26 @@
           "description": "Di quale iPhone parlerà il rapporto."
         }
       }
+    },
+    "importer_link": {
+      "name": "Ottieni il collegamento del comando di recupero",
+      "description": "Restituisce il collegamento a un comando che, eseguito sull'iPhone, consegna un comando scelto a Home Assistant perché sia modificabile qui.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "Quale iPhone consegna il comando."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Chiedere un nuovo resoconto a un telefono",
+      "description": "Mette sull'iPhone una notifica il cui tocco avvia il comando di resoconto, così l'elenco qui resta aggiornato. Sul telefono non parte nulla da solo: qualcuno deve toccare.",
+      "fields": {
+        "device": {
+          "name": "Dispositivo",
+          "description": "A quale iPhone si chiede."
+        }
+      }
     }
   }
 }

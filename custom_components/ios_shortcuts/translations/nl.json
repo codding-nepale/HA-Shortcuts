@@ -41,6 +41,26 @@
           "description": "Over welke iPhone het rapport gaat."
         }
       }
+    },
+    "importer_link": {
+      "name": "Link naar de ophaal-opdracht",
+      "description": "Geeft de link naar een opdracht die, uitgevoerd op de iPhone, een gekozen opdracht aan Home Assistant teruggeeft zodat die hier bewerkt kan worden.",
+      "fields": {
+        "device": {
+          "name": "Apparaat",
+          "description": "Welke iPhone een opdracht overdraagt."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Een telefoon om een nieuw overzicht vragen",
+      "description": "Zet op de iPhone een melding waarvan de tik de rapportage-opdracht start, zodat de lijst hier bij blijft. Op de telefoon start niets vanzelf — er moet nog getikt worden.",
+      "fields": {
+        "device": {
+          "name": "Apparaat",
+          "description": "Welke iPhone gevraagd wordt."
+        }
+      }
     }
   }
 }

@@ -21,3 +21,19 @@ inventory_link:
       example: 4f2c9a1be730
       selector:
         text:
+
+importer_link:
+  fields:
+    device:
+      required: true
+      example: 4f2c9a1be730
+      selector:
+        text:
+
+refresh:
+  fields:
+    device:
+      required: true
+      example: 4f2c9a1be730
+      selector:
+        text:

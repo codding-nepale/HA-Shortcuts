@@ -195,6 +195,131 @@ def dictionary(pairs: dict[str, dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def variable(name: str, as_text: bool = False) -> dict[str, Any]:
+    """A named variable, handed whole to an action.
+
+    `as_text` asks the Shortcuts app to read it as a string. That
+    matters for a file: a file holds bytes until something says to
+    treat them as text, and a condition tested against an unread file
+    matches nothing at all, quietly.
+    """
+    value: dict[str, Any] = {"Type": "Variable", "VariableName": name}
+    if as_text:
+        value["Aggrandizements"] = [{
+            "Type": "WFCoercionVariableAggrandizement",
+            "CoercionItemClass": "WFStringContentItem",
+        }]
+    return {"Value": value, "WFSerializationType": "WFTextTokenAttachment"}
+
+
+def keep(name: str, value: dict[str, Any]) -> dict[str, Any]:
+    """Put something in a variable, replacing whatever was there."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.setvariable",
+        "WFWorkflowActionParameters": {
+            "WFVariableName": name,
+            "WFInput": value,
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+def add_to(name: str, value: dict[str, Any]) -> dict[str, Any]:
+    """Add something to a variable, which makes it a list."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.appendvariable",
+        "WFWorkflowActionParameters": {
+            "WFVariableName": name,
+            "WFInput": value,
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+# Reading one shortcut from inside another takes two conversions, both
+# Apple's own. A shortcut is a file as far as the Shortcuts app is
+# concerned, so it converts to a property list — its actual source —
+# and that converts to JSON, which is text and can be searched.
+#
+# Neither is documented by Apple. Both are what the community's
+# shortcut-reading tools have run on for years, which is the only
+# evidence there is for anything in this format.
+PLIST_FILE = "com.apple.property-list"
+JSON_FILE = "public.json"
+
+# What a condition tests. Apple writes these as numbers; 99 is
+# "contains", and is how a shortcut is read for a trace of the Home
+# Assistant app.
+CONTAINS = 99
+
+# The output every "get file of type" hands on.
+FILE_OUT = "File of Type"
+
+
+def as_file(kind: str, source: dict[str, Any],
+            identifier: str) -> dict[str, Any]:
+    """Read the input as a file of the given type."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.gettypeaction",
+        "WFWorkflowActionParameters": {
+            "WFFileType": kind,
+            "WFInput": source,
+            "UUID": identifier,
+        },
+    }
+
+
+def for_each(group: str, over: dict[str, Any]) -> dict[str, Any]:
+    """Open a loop over a list. `ITEM` names the one in hand."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.repeat.each",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFInput": over,
+        },
+    }
+
+
+# What the Shortcuts app calls the item a loop is holding.
+ITEM = "Repeat Item"
+
+
+def when_contains(group: str, probe: dict[str, Any],
+                  needle: str) -> dict[str, Any]:
+    """Open a branch taken only when `probe` contains `needle`.
+
+    The input is wrapped twice over: a condition does not take an
+    attachment the way every other action does, it takes a holder
+    saying what kind of thing is being tested and then the attachment.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFCondition": CONTAINS,
+            "WFConditionalActionString": needle,
+            "WFInput": {"Type": "Variable", "Variable": probe},
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+def closes(identifier: str, group: str) -> dict[str, Any]:
+    """Shut a block. The identifier has to match the one that opened
+    it, or the Shortcuts app reads the file as a loop that never
+    ends."""
+    return {
+        "WFWorkflowActionIdentifier": identifier,
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 2,
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
 @dataclass
 class Question:
     """A value asked for at launch — on screen, or by Siri.
@@ -367,9 +492,56 @@ def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
 FIRE_EVENT = "FireEventIntent"
 
 
+def _blank(identifier: str) -> dict[str, Any]:
+    """An empty piece of text, to start a tally from."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+        "WFWorkflowActionParameters": {
+            "WFTextActionText": text(""),
+            "UUID": identifier,
+        },
+    }
+
+
+def _named(source: dict[str, Any], identifier: str) -> dict[str, Any]:
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.getitemname",
+        "WFWorkflowActionParameters": {
+            "UUID": identifier,
+            "WFInput": source,
+        },
+    }
+
+
+def _encoded(source: dict[str, Any], identifier: str) -> dict[str, Any]:
+    """Base64, because what is being carried may be anything at all.
+
+    A shortcut can be called `Papa's "quick" lights`, and its source
+    is a binary file. Either would walk straight out of the JSON the
+    event carries.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.base64encode",
+        "WFWorkflowActionParameters": {
+            "UUID": identifier,
+            "WFInput": source,
+            "WFEncodeMode": "Encode",
+            # One line, so that what arrives is one value.
+            "WFBase64LineBreakMode": "None",
+        },
+    }
+
+
+# The variables the reporting shortcut works through. Named plainly
+# because they show up in the Shortcuts editor, where somebody may
+# well go and look.
+FOUND = "Home Assistant shortcuts"
+SOURCE = "shortcut source"
+
+
 def inventory(event: str, device: str,
               called: str = "") -> list[dict[str, Any]]:
-    """A shortcut that tells Home Assistant what is on this phone.
+    """A shortcut that reports the Home Assistant shortcuts on a phone.
 
     iOS offers nobody a list of the shortcuts installed on a device —
     not this integration, not any app. The one thing that can read
@@ -377,30 +549,45 @@ def inventory(event: str, device: str,
     Apple's own "Get My Shortcuts". So the list is not fetched; it is
     reported, by a shortcut the phone runs.
 
+    It reports *only* the ones that speak to Home Assistant, and it
+    works that out on the phone rather than here. Each shortcut is
+    read as its own source — a property list, then JSON, both through
+    Apple's own conversions — and kept only if the Home Assistant
+    app's name appears somewhere inside it. A shortcut about somebody's
+    medication or their partner's birthday is looked at on the device,
+    found to be none of our business, and never named out loud.
+
     Every action names the one before it as its input. Order alone
     looked like enough and was not: the first build left those inputs
     unset, and the phone dutifully reported nothing at all.
-
-    The names are base64-encoded before they go anywhere near the
-    event: a shortcut called `Papa's "quick" lights` would otherwise
-    walk straight through the JSON the event carries.
     """
+    empty = str(uuid.uuid4())
     listed = str(uuid.uuid4())
+    source = str(uuid.uuid4())
+    readable = str(uuid.uuid4())
     names = str(uuid.uuid4())
     joined = str(uuid.uuid4())
     encoded = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
+    branch = str(uuid.uuid4())
     return [
+        # Start the tally empty. Nothing matching is a real answer,
+        # and the last actions still have something to read.
+        _blank(empty),
+        keep(FOUND, action_output(empty, "Text")),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
             "WFWorkflowActionParameters": {"UUID": listed},
         },
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getitemname",
-            "WFWorkflowActionParameters": {
-                "UUID": names,
-                "WFInput": action_output(listed, "Shortcuts"),
-            },
-        },
+        for_each(loop, action_output(listed, "Shortcuts")),
+        as_file(PLIST_FILE, variable(ITEM), source),
+        as_file(JSON_FILE, action_output(source, FILE_OUT), readable),
+        keep(SOURCE, action_output(readable, FILE_OUT)),
+        when_contains(branch, variable(SOURCE, as_text=True), HA_APP),
+        _named(variable(ITEM), names),
+        add_to(FOUND, action_output(names, "Name")),
+        closes("is.workflow.actions.conditional", branch),
+        closes("is.workflow.actions.repeat.each", loop),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.text.combine",
             "WFWorkflowActionParameters": {
@@ -410,25 +597,68 @@ def inventory(event: str, device: str,
                 # input filed under WFInput is dropped without a
                 # murmur, leaving the grey "Text List" placeholder the
                 # editor shows for a field nobody filled.
-                "text": action_output(names, "Name"),
+                "text": variable(FOUND),
                 "WFTextSeparator": "New Lines",
             },
         },
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.base64encode",
-            "WFWorkflowActionParameters": {
-                "UUID": encoded,
-                "WFInput": action_output(joined, "Combined Text"),
-                "WFEncodeMode": "Encode",
-                # One line, so that what arrives is one value.
-                "WFBase64LineBreakMode": "None",
-            },
-        },
+        _encoded(action_output(joined, "Combined Text"), encoded),
         app_intent(FIRE_EVENT, {
             "server": app_entity(SERVER_ID, called or HA_APP_NAME),
             "eventName": event,
             "eventData": token_text([
                 '{"device": "', device, '", "names": "',
+                (encoded, "Base64 Encoded"),
+                '"}',
+            ]),
+        }),
+    ]
+
+
+def importer(event: str, device: str, prompt: str,
+             called: str = "") -> list[dict[str, Any]]:
+    """A shortcut that hands one of the phone's shortcuts back.
+
+    The report says which Home Assistant shortcuts are on a phone.
+    This one goes and fetches a chosen one whole: its source, as the
+    Shortcuts app itself would export it, base64 so that a binary file
+    survives the trip through an event.
+
+    Home Assistant then reads it and keeps it as a recipe like any
+    other, which is the only way to edit a shortcut somebody built on
+    the phone. Nothing is taken without being picked: the choosing is
+    an action on the device, in front of whoever ran it.
+    """
+    listed = str(uuid.uuid4())
+    chosen = str(uuid.uuid4())
+    names = str(uuid.uuid4())
+    called_back = str(uuid.uuid4())
+    source = str(uuid.uuid4())
+    encoded = str(uuid.uuid4())
+    return [
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        {
+            "WFWorkflowActionIdentifier":
+                "is.workflow.actions.choosefromlist",
+            "WFWorkflowActionParameters": {
+                "UUID": chosen,
+                "WFInput": action_output(listed, "Shortcuts"),
+                "WFChooseFromListActionPrompt": prompt,
+            },
+        },
+        _named(action_output(chosen, "Chosen Item"), names),
+        _encoded(action_output(names, "Name"), called_back),
+        as_file(PLIST_FILE, action_output(chosen, "Chosen Item"), source),
+        _encoded(action_output(source, FILE_OUT), encoded),
+        app_intent(FIRE_EVENT, {
+            "server": app_entity(SERVER_ID, called or HA_APP_NAME),
+            "eventName": event,
+            "eventData": token_text([
+                '{"device": "', device, '", "name": "',
+                (called_back, "Base64 Encoded"),
+                '", "source": "',
                 (encoded, "Base64 Encoded"),
                 '"}',
             ]),

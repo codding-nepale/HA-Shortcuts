@@ -21,12 +21,24 @@ URL_INSTALL = f"{URL_API}/install"
 URL_DEVICES = f"{URL_API}/devices"
 # The shortcut that reports what is already on a phone.
 URL_INVENTORY = f"{URL_API}/inventory"
+# The shortcut that hands one of the phone's own shortcuts back, so
+# that it can be edited here rather than merely listed.
+URL_IMPORTER = f"{URL_API}/importer"
+# Asking a phone to run its reporting shortcut again.
+URL_REFRESH = f"{URL_API}/refresh"
+
+# What the reporting shortcut is called once it lands on a phone. It
+# is the download's filename, which is where iOS takes the name from,
+# and it is also how the phone is asked to run it again.
+REPORT_NAME = "Report my shortcuts"
 
 # The event that shortcut fires. iOS lets nobody read the list of
 # shortcuts on a device, so the list is not fetched: a shortcut on the
 # phone reads it with Apple's own "Get My Shortcuts" and fires this,
 # through the companion app's authenticated connection.
 EVENT_INVENTORY = f"{DOMAIN}_inventory"
+# And the one that carries a whole shortcut back from the phone.
+EVENT_IMPORT = f"{DOMAIN}_import"
 
 # The trust check. A phone that completes a TLS handshake with a
 # certificate issued by this installation's own root has installed

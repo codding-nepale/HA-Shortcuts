@@ -39,10 +39,13 @@ minutes.
 
 Worth knowing before you install it:
 
-- **It cannot list the shortcuts already on your iPhone.** iOS gives no
-  API for that, to anyone. The panel lists what *this server* built.
+- **It cannot reach into your iPhone.** iOS gives no API for reading
+  what is installed, to anyone. A shortcut running on the phone can,
+  and does — but only when you run it, and it reports back only the
+  shortcuts that speak to Home Assistant.
 - **It cannot delete a shortcut from the phone.** Removing a recipe here
   stops it being offered; the copy on the phone has to be deleted there.
+  Installing an edited one adds a copy rather than replacing it.
 - **It cannot finish the certificate install for you.** Two taps are
   Apple's, and no profile can skip them. See below.
 
@@ -241,8 +244,9 @@ point the phone's camera at. The link is good for fifteen minutes.
 
 ## What is already on the phone
 
-The panel can also show the shortcuts that are *on* an iPhone — all of
-them, not just the ones built here.
+The panel can also show the Home Assistant shortcuts that are *on* an
+iPhone, and let you edit them from here — including ones it never
+built.
 
 It has to be asked for, and it cannot be taken. iOS shows that list to
 nobody: not to this integration, not to any app, by design. The one
@@ -250,15 +254,18 @@ thing allowed to read it is a shortcut, from inside the Shortcuts app.
 So the list is not fetched, it is reported.
 
 In the **On this phone** card, tap **Install the reporting shortcut**
-and run it once. It reads the list with Apple's own *Get My Shortcuts*,
-joins the names, and fires an event back through the companion app —
-no HTTP request, no token on the phone, the same route every other
-action here uses. The names travel base64-encoded, because a shortcut
-may be called anything at all, quotation marks and newlines included.
+and run it once. It reads every shortcut with Apple's own *Get My
+Shortcuts*, and for each one it looks inside: a shortcut converts to
+its own source, and that converts to text, both through Apple's own
+conversions. Only the ones that mention the Home Assistant app are
+named back here. Everything else is read on the device and never
+leaves it — a shortcut about somebody's medication is nobody's
+business here, and the way to keep it that way is not to ask for it.
 
-Run it again whenever the answer should be refreshed: by hand, by Siri,
-or from an automation on the phone — a personal automation on *When I
-open Shortcuts*, say, or simply on a time of day.
+The names come back through an event fired by the companion app — no
+HTTP request, no token on the phone, the same route every other action
+here uses — and travel base64-encoded, because a shortcut may be
+called anything at all, quotation marks and newlines included.
 
 ```yaml
 # what arrives, once the phone has run it
@@ -270,9 +277,82 @@ trigger:
 Two hundred names are kept per phone, and the newest report replaces
 the one before it.
 
+### Asking again
+
+The answer goes stale the moment somebody edits a shortcut on the
+phone, so there is a button for asking again: **Ask for a fresh
+report**, next to the date in the same card.
+
+It does not run anything on the phone — nothing Home Assistant sends
+can. It puts a notification there whose tap opens the Shortcuts app on
+that one shortcut. Somebody taps, the shortcut runs, the report comes
+back, and the panel notices on its own; it watches for about a minute
+before leaving it to arrive whenever it arrives.
+
+The same thing on a schedule is an ordinary automation:
+
+```yaml
+alias: Ask the iPhone what shortcuts it has
+triggers:
+  - trigger: time_pattern
+    minutes: "/30"
+actions:
+  - action: ios_shortcuts.refresh
+    data:
+      device: 4f2c9a1be7304d6f8a2b1c9e5d730abc  # from Settings → Devices
+```
+
+Half-hourly is the example, not a recommendation: each run is a
+notification somebody has to look at. Once a day, or on *when I get
+home*, is kinder and usually enough.
+
+It can also be run by hand on the phone, by Siri, or from a personal
+automation there — *When I open Shortcuts*, say. iOS personal
+automations do not do "every thirty minutes"; Home Assistant does,
+which is why the schedule lives on this side.
+
+### Editing one the phone already has
+
+Each reported shortcut that this server knows appears in that card as
+a full row: **Update on the phone**, **Edit**, **Remove** — the same
+three as anywhere else.
+
+The rest are listed apart, because they talk to Home Assistant but
+were made somewhere else: on the phone itself, or by an older version
+of this integration. Those can be brought over. **Take a copy from the
+phone** installs a second shortcut; run it, pick one, and the phone
+hands that shortcut back whole — its source, as the Shortcuts app
+itself would export it, base64 inside the same kind of event. Home
+Assistant reads it into a recipe like any other, editable and
+removable, replacing the recipe of the same name if there is one.
+
+```yaml
+# and what arrives when one is handed over
+trigger:
+  - trigger: event
+    event_type: ios_shortcuts_import
+```
+
+Two limits worth stating plainly:
+
+- **What cannot be read back is refused, by name.** A shortcut that
+  does something other than call Home Assistant and ask for values —
+  an `if`, a notification, a web request — is turned away with the
+  action that stopped it. Keeping half of it would quietly delete the
+  other half the next time it was installed.
+- **Nothing is deleted from the phone.** *Remove* removes the recipe
+  here. Installing an edited shortcut adds a second copy rather than
+  replacing the first, which iOS names "Evening 2"; the old one is
+  deleted in the Shortcuts app, by hand. No app can do either for you.
+
+This is also the repair for a shortcut built before 0.5.0, which the
+Shortcuts app shows as **Unknown Action**: take a copy, then install
+it again. What comes back is read in the old shape and written in the
+current one.
+
 ## From automations and scripts
 
-Three actions, all returning a response:
+Four actions return a link:
 
 ```yaml
 action: ios_shortcuts.link
@@ -283,12 +363,17 @@ response_variable: result
 
 `result.link` is a signed, short-lived URL to the built and signed
 file. `ios_shortcuts.certificate_link` returns one for the certificate
-page, and `ios_shortcuts.inventory_link` — which wants a `device` —
-returns one for the reporting shortcut above. All three are handy for
-sending to a phone by notification rather than reading a URL off a
-screen.
+page; `ios_shortcuts.inventory_link` and `ios_shortcuts.importer_link`
+— both wanting a `device` — return one for the reporting shortcut and
+one for the fetching shortcut above. All four are handy for sending to
+a phone by notification rather than reading a URL off a screen.
 
-Both are useful with the companion app's notification action:
+A fifth, `ios_shortcuts.refresh`, returns nothing and sends the
+tap-to-report notification itself; it is the one worth putting on a
+schedule.
+
+The link-returning ones are useful with the companion app's
+notification action:
 
 ```yaml
 action: notify.mobile_app_iphone
@@ -315,6 +400,8 @@ except where noted.
 | `DELETE` | `definitions/{id}` | Removes one |
 | `GET` | `preview/{id}` | The plist that would be sent, in the clear |
 | `GET` | `inventory?device={id}` | The signed shortcut that reports what is on that phone |
+| `GET` | `importer?device={id}` | The signed shortcut that hands one of them back, whole |
+| `POST` | `refresh` | Notifies that phone, so a tap there runs the reporting shortcut |
 | `GET` | `file/{id}` | The signed `.shortcut` — reached by signed link |
 | `GET` | `install` | The page Safari opens, which fetches the profile — reached by signed link |
 | `GET` | `profile` | The certificate profile itself — reached by signed link |

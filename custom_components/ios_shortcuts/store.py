@@ -52,6 +52,10 @@ MAX_DEVICES = 25
 # into the storage file.
 MAX_REPORTED = 200
 
+# How long a note about a refused import may be. It is written for a
+# person to read on one line, not for a stack trace.
+MAX_TROUBLE = 300
+
 # How a device came to be trusted: the check answered, or someone
 # said so.
 BY_CHECK = "checked"
@@ -84,9 +88,14 @@ class Device:
     trusted_at: str = ""
     how: str = ""
     # What the phone last said is on it, and when it said so. Reported
-    # by a shortcut running there: iOS tells nobody otherwise.
+    # by a shortcut running there: iOS tells nobody otherwise, and
+    # only the shortcuts that speak to Home Assistant are named.
     shortcuts: list[str] = field(default_factory=list)
     reported_at: str = ""
+    # Why the last shortcut this phone handed over was turned away,
+    # if it was. Cleared as soon as one comes through: a complaint
+    # about something already put right is worse than no complaint.
+    trouble: str = ""
 
     @property
     def trusted(self) -> bool:
@@ -105,6 +114,7 @@ class Device:
                 for one in raw.get("shortcuts", [])
             ][:MAX_REPORTED],
             reported_at=str(raw.get("reported_at", "")),
+            trouble=_clean(raw.get("trouble"), MAX_TROUBLE),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -440,6 +450,18 @@ class ShortcutStore:
         cleaned = [_clean(one, MAX_NAME) for one in names]
         device.shortcuts = [one for one in cleaned if one][:MAX_REPORTED]
         device.reported_at = _now()
+        await self._save()
+
+    async def note_import(self, ident: str, trouble: str) -> None:
+        """Why the last shortcut from a phone was turned away.
+
+        An empty note says the last one came through. The panel shows
+        this because the alternative is a phone that looks like it did
+        nothing: the shortcut there has no way to report back what
+        this end made of what it sent.
+        """
+        device = self._record(ident)
+        device.trouble = _clean(trouble, MAX_TROUBLE)
         await self._save()
 
     async def mark_profile_sent(self, ident: str, name: str = "") -> None:

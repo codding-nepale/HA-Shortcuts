@@ -41,6 +41,26 @@
           "description": "Vilken iPhone rapporten gäller."
         }
       }
+    },
+    "importer_link": {
+      "name": "Hämta länk till hämtgenvägen",
+      "description": "Returnerar en länk till en genväg som, körd på iPhonen, lämnar tillbaka en vald genväg till Home Assistant så att den kan redigeras här.",
+      "fields": {
+        "device": {
+          "name": "Enhet",
+          "description": "Vilken iPhone som lämnar över genvägen."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Be en telefon om en ny rapport",
+      "description": "Lägger en avisering på iPhonen, vars tryck kör rapportgenvägen, så att listan här hålls aktuell. Inget startar av sig självt på telefonen — någon måste fortfarande trycka.",
+      "fields": {
+        "device": {
+          "name": "Enhet",
+          "description": "Vilken iPhone som tillfrågas."
+        }
+      }
     }
   }
 }
