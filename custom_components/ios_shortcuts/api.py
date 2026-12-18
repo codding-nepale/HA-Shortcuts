@@ -270,6 +270,27 @@ def _filename(name: str) -> str:
     return safe[:60] or "shortcut"
 
 
+def file_path(ident: str, name: str) -> str:
+    """Where to point a phone for one shortcut's file.
+
+    The address ends in the shortcut's own name and `.shortcut`,
+    which is not decoration: iOS looks at the address before it
+    fetches anything, and refuses an import whose URL does not end
+    the way a shortcut's does.
+
+    Plain ASCII, and nothing that would have to be percent-encoded:
+    the signature is computed over the path as written and checked
+    against the path as received, and a space that travels as `%20`
+    is not the same string at both ends. What the file is actually
+    called still travels in the header, where every character of it
+    survives.
+    """
+    plain = "".join(
+        c if c.isascii() and (c.isalnum() or c in "-_") else "-"
+        for c in _filename(name)).strip("-") or "shortcut"
+    return f"{URL_FILE}/{ident}/{plain}.shortcut"
+
+
 def _disposition(name: str) -> str:
     """The header that names the file being handed over.
 
@@ -446,9 +467,16 @@ class FileView(HomeAssistantView):
     """
 
     url = f"{URL_FILE}/{{ident}}"
+    # The same file under an address that ends in the shortcut's own
+    # name. Nothing here reads that last part: it is there because
+    # some of what opens a link looks at the address rather than at
+    # the header that names the file — and because iOS refuses an
+    # import whose URL it does not like the look of.
+    extra_urls = [f"{URL_FILE}/{{ident}}/{{named}}"]
     name = f"api:{DOMAIN}:file"
 
-    async def get(self, request: web.Request, ident: str) -> web.Response:
+    async def get(self, request: web.Request, ident: str,
+                  named: str = "") -> web.Response:
         # A signed link carries the identity of whoever asked for it,
         # so this costs the phone nothing and shuts the door on anyone
         # else with an account and a guess at the identifier.

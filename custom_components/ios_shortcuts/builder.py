@@ -502,7 +502,7 @@ ITEM = "Repeat Item"
 
 
 def when_contains(group: str, probe: dict[str, Any],
-                  needle: str) -> dict[str, Any]:
+                  needle: Any) -> dict[str, Any]:
     """Open a branch taken only when `probe` contains `needle`.
 
     The input is wrapped twice over: a condition does not take an
@@ -1231,6 +1231,103 @@ HOW_TO_AUTOMATE = {
 }
 
 
+# What the shortcut that clears the way says about itself, to whoever
+# opens it on the phone and finds a thing that deletes shortcuts.
+HOW_TO_REPLACE = {
+    "en": ("Run this once, then install the updated shortcuts from Home "
+           "Assistant.\n\nIt deletes the old copy of each shortcut named "
+           "inside it, itself included. iOS never replaces a shortcut "
+           "when you install one: it adds a second called \"... 2\", and "
+           "which of the two Siri answers to is anybody's guess."),
+    "fr": ("Lancez-le une fois, puis installez les raccourcis mis à jour "
+           "depuis Home Assistant.\n\nIl supprime l'ancienne copie de "
+           "chaque raccourci nommé à l'intérieur, lui compris. iOS ne "
+           "remplace jamais un raccourci à l'installation : il en ajoute "
+           "un deuxième appelé « ... 2 », et nul ne sait auquel des deux "
+           "Siri répondra."),
+    "de": ("Einmal ausführen, dann die aktualisierten Kurzbefehle aus "
+           "Home Assistant installieren.\n\nEr löscht die alte Kopie "
+           "jedes darin genannten Kurzbefehls, sich selbst "
+           "eingeschlossen. iOS ersetzt beim Installieren nie einen "
+           "Kurzbefehl: Es legt einen zweiten namens „... 2“ an, und "
+           "welchem von beiden Siri antwortet, weiß niemand."),
+    "es": ("Ejecútelo una vez y luego instale los atajos actualizados "
+           "desde Home Assistant.\n\nBorra la copia antigua de cada "
+           "atajo nombrado en su interior, él incluido. iOS nunca "
+           "sustituye un atajo al instalarlo: añade un segundo llamado "
+           "«... 2», y nadie sabe a cuál de los dos responderá Siri."),
+    "it": ("Eseguilo una volta, poi installa i comandi rapidi aggiornati "
+           "da Home Assistant.\n\nElimina la vecchia copia di ogni "
+           "comando nominato al suo interno, sé stesso compreso. iOS non "
+           "sostituisce mai un comando quando lo installi: ne aggiunge "
+           "un secondo chiamato «... 2», e nessuno sa a quale dei due "
+           "risponderà Siri."),
+    "nl": ("Voer dit één keer uit en installeer daarna de bijgewerkte "
+           "opdrachten vanuit Home Assistant.\n\nHet verwijdert de oude "
+           "kopie van elke opdracht die erin genoemd staat, zichzelf "
+           "inbegrepen. iOS vervangt een opdracht nooit bij het "
+           "installeren: het zet er een tweede bij met \"... 2\", en wie "
+           "weet welke van de twee Siri dan neemt."),
+    "pt": ("Execute isto uma vez e depois instale os atalhos "
+           "atualizados a partir do Home Assistant.\n\nApaga a cópia "
+           "antiga de cada atalho nomeado lá dentro, ele próprio "
+           "incluído. O iOS nunca substitui um atalho ao instalá-lo: "
+           "acrescenta um segundo chamado «... 2», e ninguém sabe a qual "
+           "dos dois a Siri responderá."),
+    "pl": ("Uruchom to raz, a potem zainstaluj zaktualizowane skróty z "
+           "Home Assistanta.\n\nUsuwa starą kopię każdego skrótu "
+           "wymienionego w środku, łącznie z samym sobą. iOS nigdy nie "
+           "zastępuje skrótu przy instalacji: dodaje drugi o nazwie "
+           "„... 2”, i nie wiadomo, któremu z nich odpowie Siri."),
+    "cs": ("Spusťte to jednou a potom nainstalujte aktualizované "
+           "zkratky z Home Assistanta.\n\nSmaže starou kopii každé "
+           "zkratky uvedené uvnitř, včetně sebe samé. iOS při instalaci "
+           "zkratku nikdy nenahradí: přidá druhou s názvem „... 2“ a "
+           "nikdo neví, které z nich Siri odpoví."),
+    "sk": ("Spustite to raz a potom nainštalujte aktualizované skratky "
+           "z Home Assistanta.\n\nZmaže starú kópiu každej skratky "
+           "uvedenej vnútri, vrátane seba samej. iOS pri inštalácii "
+           "skratku nikdy nenahradí: pridá druhú s názvom „... 2“ a "
+           "nikto nevie, ktorej z nich Siri odpovie."),
+    "da": ("Kør denne én gang, og installer derefter de opdaterede "
+           "genveje fra Home Assistant.\n\nDen sletter den gamle kopi af "
+           "hver genvej, der er nævnt indeni, sig selv inklusive. iOS "
+           "erstatter aldrig en genvej, når du installerer den: den "
+           "tilføjer en nummer to med \"... 2\", og hvem ved, hvilken af "
+           "de to Siri så svarer på."),
+    "nb": ("Kjør denne én gang, og installer så de oppdaterte "
+           "snarveiene fra Home Assistant.\n\nDen sletter den gamle "
+           "kopien av hver snarvei som er nevnt inni, seg selv "
+           "inkludert. iOS erstatter aldri en snarvei når du "
+           "installerer den: den legger til en nummer to med \"... 2\", "
+           "og hvem vet hvilken av de to Siri svarer på."),
+    "sv": ("Kör den här en gång och installera sedan de uppdaterade "
+           "genvägarna från Home Assistant.\n\nDen raderar den gamla "
+           "kopian av varje genväg som nämns inuti, sig själv inräknad. "
+           "iOS ersätter aldrig en genväg när du installerar den: den "
+           "lägger till en andra som heter \"... 2\", och vem vet vilken "
+           "av de två Siri svarar på."),
+    "ru": ("Запустите это один раз, затем установите обновлённые "
+           "команды из Home Assistant.\n\nОна удаляет старую копию "
+           "каждой команды, названной внутри, включая саму себя. iOS "
+           "никогда не заменяет команду при установке: она добавляет "
+           "вторую с именем «... 2», и неизвестно, на какую из двух "
+           "ответит Siri."),
+    "zh-Hans": ("运行一次，然后从 Home Assistant 安装更新后的快捷指令。\n\n"
+                "它会删除其中列出的每个快捷指令的旧副本，包括它自己。"
+                "iOS 安装快捷指令时从不替换：它会再添加一个名为"
+                "「... 2」的副本，而 Siri 会响应哪一个则无从得知。"),
+}
+
+
+def replace_note(language: str | None) -> str:
+    """What the clearing shortcut says about itself, in that language."""
+    spoken = language or "en"
+    return (HOW_TO_REPLACE.get(spoken)
+            or HOW_TO_REPLACE.get(spoken.split("-")[0])
+            or HOW_TO_REPLACE["en"])
+
+
 def advice_for(language: str | None) -> str:
     """The automation instructions, in the server's language."""
     spoken = language or "en"
@@ -1396,6 +1493,99 @@ def inventory(event: str, carries: str, device: str,
                 '"}',
             ]),
         }),
+    ]
+
+
+# The Shortcuts app's own actions, which belong to Apple rather than
+# to the Home Assistant app. The team identifier is ten zeroes — what
+# Apple writes for its own — and these values were read off a phone
+# rather than guessed: an action whose descriptor is wrong shows as
+# "Unknown Action" and does nothing at all.
+SHORTCUTS_APP = "com.apple.shortcuts"
+SHORTCUTS_APP_NAME = "Shortcuts"
+APPLE_TEAM = "0000000000"
+DELETE_SHORTCUT = "DeleteWorkflowAction"
+
+# What the collected shortcuts are held in while the loop runs. It is
+# a variable name, so it is what somebody reading the shortcut on the
+# phone will see.
+DOOMED = "Shortcuts to replace"
+
+# Something no shortcut name contains, wrapped around each name so
+# that "Allume La Clim" cannot match "Allume La Clim 2".
+FENCE = "\u2022|\u2022"
+
+
+def apple_intent(identifier: str,
+                 parameters: dict[str, Any]) -> dict[str, Any]:
+    """One of the Shortcuts app's own actions."""
+    return {
+        "WFWorkflowActionIdentifier": f"{SHORTCUTS_APP}.{identifier}",
+        "WFWorkflowActionParameters": {
+            "AppIntentDescriptor": {
+                "AppIntentIdentifier": identifier,
+                "BundleIdentifier": SHORTCUTS_APP,
+                "Name": SHORTCUTS_APP_NAME,
+                "TeamIdentifier": APPLE_TEAM,
+            },
+            "UUID": str(uuid.uuid4()),
+            **parameters,
+        },
+    }
+
+
+def replacer(names: list[str], language: str = "") -> list[dict[str, Any]]:
+    """The shortcut that clears the way for the ones about to arrive.
+
+    iOS never replaces a shortcut on import. Installing one that is
+    already there leaves two, the second called "... 2", and which one
+    Siri answers to is anybody's guess. So the old copies go first —
+    and nothing outside the Shortcuts app may delete a shortcut, which
+    leaves exactly one way to do it: a shortcut that does it itself.
+
+    It walks every shortcut on the phone, keeps the ones whose names
+    are in the list it was built with, and deletes them in a single
+    action at the end — one question asked once, rather than one per
+    shortcut. Its own name is in that list, so the last thing it does
+    is remove itself.
+
+    Nothing is downloaded here and nothing is installed: no action iOS
+    offers can add a shortcut to the library without the person saying
+    yes to it, and saying yes leaves the Shortcuts app, which ends
+    whatever was running. This clears the way; the panel hands the new
+    ones over afterwards.
+    """
+    listed = str(uuid.uuid4())
+    wanted = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
+    branch = str(uuid.uuid4())
+    # Every name, fenced, in one piece of text: the branch then asks
+    # whether that text contains the name in hand, which is one
+    # comparison however many names there are.
+    roll = FENCE + FENCE.join(names) + FENCE
+    return [
+        _note(replace_note(language), str(uuid.uuid4())),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+            "WFWorkflowActionParameters": {
+                "WFTextActionText": text(roll),
+                "UUID": wanted,
+            },
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        for_each(loop, action_output(listed, "Shortcuts")),
+        _named(variable(ITEM), named),
+        when_contains(
+            branch, action_output(wanted, "Text"),
+            token_text([FENCE, (named, "Name"), FENCE])),
+        add_to(DOOMED, variable(ITEM)),
+        closes("is.workflow.actions.conditional", branch),
+        closes("is.workflow.actions.repeat.each", loop),
+        apple_intent(DELETE_SHORTCUT, {"entities": variable(DOOMED)}),
     ]
 
 

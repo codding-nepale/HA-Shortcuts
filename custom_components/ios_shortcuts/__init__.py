@@ -258,7 +258,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
         return {
             "name": found.name,
-            "link": await _signed(f"{URL_FILE}/{found.id}", call),
+            # The address ends in the name and ".shortcut":
+            # iOS judges an import by its URL before fetching.
+            "link": await _signed(
+                api.file_path(found.id, found.name), call),
             "valid_seconds": LINK_LIFETIME,
         }
 
