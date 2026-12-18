@@ -3,6 +3,40 @@
 // across languages at a glance.
 
 export const STRINGS = {
+  "behind_replace": {
+    "en": "Replace them on the phone",
+    "fr": "Les remplacer sur le téléphone",
+    "de": "Auf dem Telefon ersetzen",
+    "es": "Sustituirlos en el teléfono",
+    "it": "Sostituiscili sul telefono",
+    "nl": "Ze op de telefoon vervangen",
+    "pt": "Substituí-los no telemóvel",
+    "pl": "Zastąp je w telefonie",
+    "cs": "Nahradit je v telefonu",
+    "sk": "Nahradiť ich v telefóne",
+    "da": "Erstat dem på telefonen",
+    "nb": "Erstatt dem på telefonen",
+    "sv": "Ersätt dem i telefonen",
+    "ru": "Заменить их на телефоне",
+    "zh-Hans": "在手机上替换它们"
+  },
+  "behind_replace_hint": {
+    "en": "Installs one shortcut that deletes the old copies, opens each new one in turn, and deletes itself. Run it as soon as it lands: the links inside it are good for fifteen minutes.",
+    "fr": "Installe un seul raccourci qui supprime les anciennes copies, ouvre chaque nouvelle à la suite, puis se supprime. À lancer dès qu'il arrive : les liens qu'il contient valent un quart d'heure.",
+    "de": "Installiert einen einzigen Kurzbefehl, der die alten Kopien löscht, jede neue nacheinander öffnet und sich dann selbst entfernt. Gleich ausführen: die Links darin gelten fünfzehn Minuten.",
+    "es": "Instala un único atajo que borra las copias antiguas, abre cada nueva por turno y luego se borra. Ejecútelo en cuanto llegue: los enlaces que contiene valen quince minutos.",
+    "it": "Installa un solo comando rapido che elimina le vecchie copie, apre ciascuna nuova a turno e poi si elimina. Eseguilo appena arriva: i link al suo interno valgono un quarto d'ora.",
+    "nl": "Installeert één opdracht die de oude kopieën verwijdert, elke nieuwe op zijn beurt opent en zichzelf daarna verwijdert. Voer hem meteen uit: de links erin gelden een kwartier.",
+    "pt": "Instala um único atalho que apaga as cópias antigas, abre cada nova por sua vez e depois apaga-se. Execute-o assim que chegar: os links lá dentro valem um quarto de hora.",
+    "pl": "Instaluje jeden skrót, który usuwa stare kopie, otwiera po kolei każdą nową, a potem usuwa sam siebie. Uruchom go od razu: linki w środku są ważne piętnaście minut.",
+    "cs": "Nainstaluje jedinou zkratku, která smaže staré kopie, postupně otevře každou novou a pak smaže sama sebe. Spusťte ji hned: odkazy uvnitř platí patnáct minut.",
+    "sk": "Nainštaluje jedinú skratku, ktorá zmaže staré kópie, postupne otvorí každú novú a potom zmaže samu seba. Spustite ju hneď: odkazy vnútri platia pätnásť minút.",
+    "da": "Installerer én genvej, der sletter de gamle kopier, åbner hver ny efter tur og derefter sletter sig selv. Kør den med det samme: linkene i den gælder et kvarter.",
+    "nb": "Installerer én snarvei som sletter de gamle kopiene, åpner hver ny etter tur og så sletter seg selv. Kjør den med en gang: lenkene i den gjelder et kvarter.",
+    "sv": "Installerar en enda genväg som raderar de gamla kopiorna, öppnar varje ny i tur och ordning och sedan raderar sig själv. Kör den direkt: länkarna i den gäller en kvart.",
+    "ru": "Устанавливает одну команду, которая удаляет старые копии, по очереди открывает каждую новую и затем удаляет себя. Запустите её сразу: ссылки внутри действуют пятнадцать минут.",
+    "zh-Hans": "安装一个快捷指令：它会删除旧副本，依次打开每个新的，最后删除自己。拿到后请立即运行——里面的链接只在十五分钟内有效。"
+  },
   "behind_title": {
     "en": "The phone is behind",
     "fr": "Le téléphone n'est pas à jour",

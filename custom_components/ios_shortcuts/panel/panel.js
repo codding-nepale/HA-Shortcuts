@@ -138,6 +138,10 @@ const INVENTORY = "inventory";
 // built on demand, and both are about one phone.
 const PER_PHONE = new Set([INVENTORY]);
 
+// The one that catches a phone up: it is not a stored recipe and
+// not tied to a phone, so it travels under a name of its own.
+const REPLACE = "replace";
+
 // How long a fetched link is treated as still good. They last fifteen
 // minutes; ten leaves room for the trip through Safari.
 const LINK_FRESH_MS = 10 * 60 * 1000;
@@ -1437,6 +1441,17 @@ class IosShortcutsPanel extends HTMLElement {
   }
 
   async _signedLink(shortcutId, device = null) {
+    // The one that catches a phone up belongs to no phone and to no
+    // stored recipe: it is built for this moment out of whatever is
+    // waiting, and carries a link for each.
+    if (shortcutId === REPLACE) {
+      const made = await this._hass.callService(
+        "ios_shortcuts", "replace_link",
+        { language: this._hass?.language || "" }, undefined, false, true);
+      const link = made?.response?.link;
+      if (!link) throw new Error("No link was returned.");
+      return link;
+    }
     const [service, data] = PER_PHONE.has(shortcutId)
       // The phone it is meant to report on is written into the
       // shortcut itself, so the answer says which phone it came from
@@ -3038,7 +3053,38 @@ class IosShortcutsPanel extends HTMLElement {
     };
 
     if (!queue) {
+      // The whole job in one shortcut, where the phone allows it:
+      // it deletes the old copies — which nothing outside the
+      // Shortcuts app may do — opens each new one in turn, and
+      // deletes itself. iOS still asks before adding each, but it
+      // asks in one place instead of thirteen.
+      if (ON_APPLE_MOBILE) {
+        card.append(this._node("button", {
+          text: `${words.behind_replace} (${waiting.length})`,
+          onClick: async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+              if (IN_COMPANION_APP) await this._deliver(REPLACE);
+              else await this._showLink(holder, REPLACE);
+              this._handed = new Set(
+                [...(this._handed || []), ...waiting.map((one) => one.id)]);
+            } catch (error) {
+              holder.replaceChildren(this._node("p", {
+                className: "error", text: this._message(error),
+              }));
+            } finally {
+              button.disabled = false;
+              this._render();
+            }
+          },
+        }));
+        card.append(this._node("p", {
+          className: "muted", text: words.behind_replace_hint,
+        }));
+      }
       card.append(this._node("button", {
+        className: ON_APPLE_MOBILE ? "quiet" : "",
         text: `${words.behind_all} (${waiting.length})`,
         onClick: (event) => hand(waiting[0], event.currentTarget),
       }));

@@ -39,9 +39,9 @@ except ImportError:  # pragma: no cover - older Home Assistant
 from . import builder, page, profile, signing
 from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
-    EVENT_INVENTORY, PROFILE_LINK_LIFETIME, REPORT_NAME, URL_API,
-    URL_DEVICES, URL_FILE, URL_INSTALL, URL_INVENTORY,
-    URL_PROFILE, URL_REFRESH, URL_STATUS,
+    EVENT_INVENTORY, LINK_LIFETIME, PROFILE_LINK_LIFETIME, REPLACE_NAME,
+    REPORT_NAME, URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
+    URL_INVENTORY, URL_PROFILE, URL_REFRESH, URL_REPLACE, URL_STATUS,
 )
 from .identity import Identity
 from .store import (
@@ -516,6 +516,68 @@ class FileView(HomeAssistantView):
         )
 
 
+class ReplaceView(HomeAssistantView):
+    """The shortcut that brings a phone up to date in one run.
+
+    Built for this moment and nothing else: it names the shortcuts
+    this end has changed since the phone was last given them, carries
+    one signed link for each, and deletes itself when it is done.
+
+    Every link inside it is minted here, against the token this
+    request arrived with, and dies with it. They are short-lived, so
+    this is a thing to run now rather than to keep.
+    """
+
+    url = URL_REPLACE
+    name = f"api:{DOMAIN}:replace"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        store = _store(request)
+        if not store.certificate_installed:
+            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
+
+        waiting = [one for one in store.all() if one.awaiting_phone]
+        if not waiting:
+            return web.Response(
+                status=409,
+                text="Every shortcut here has already been handed over.")
+
+        links = []
+        for one in waiting:
+            try:
+                links.append(async_sign_path(
+                    hass, file_path(one.id, one.name),
+                    timedelta(seconds=LINK_LIFETIME),
+                    refresh_token_id=_refresh_token_id(request)))
+            except ValueError as error:
+                _LOGGER.error("Could not sign a shortcut link: %s", error)
+                return web.Response(
+                    status=500,
+                    text="Home Assistant would not sign the links.")
+
+        body = builder.plist_bytes(builder.shortcut_plist(
+            builder.replacer([one.name for one in waiting], links,
+                             REPLACE_NAME, _spoken(request, hass))))
+        try:
+            signed = await signing.sign(body, _identity(request))
+        except signing.SigningError as error:
+            _LOGGER.error("Could not sign the replacing shortcut: %s", error)
+            return web.Response(status=500, text=f"Signing failed: {error}")
+
+        return web.Response(
+            body=signed,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": _disposition(REPLACE_NAME),
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Cache-Control": "no-store",
+            },
+        )
+
+
 def _spoken(request: web.Request, hass: HomeAssistant) -> str:
     """Which language to write the shortcut's instructions in.
 
@@ -836,5 +898,5 @@ def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
                  InstallView(), PreviewView(), InventoryView(),
-                 RefreshView()):
+                 ReplaceView(), RefreshView()):
         hass.http.register_view(view)

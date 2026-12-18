@@ -513,6 +513,18 @@ class Definition:
                 f"Action {open_now[-1][1]} opens a block that nothing "
                 "closes.")
 
+    @property
+    def awaiting_phone(self) -> bool:
+        """Changed here, and not handed to a phone since.
+
+        The one question worth asking before letting a phone's older
+        copy overwrite this, and before offering it for installation:
+        both are the same question.
+        """
+        if not self.modified:
+            return False
+        return self.modified > self.handed_at if self.handed_at else True
+
     def validate(self) -> None:
         """Refuse early what would build an unusable shortcut.
 

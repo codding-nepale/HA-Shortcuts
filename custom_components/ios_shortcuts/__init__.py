@@ -43,7 +43,7 @@ from homeassistant.loader import async_get_integration
 from . import api, identity as identity_module, prover, reader
 from .const import (
     DOMAIN, EVENT_IMPORT, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME,
-    PANEL, PANEL_DIR, URL_FILE, URL_INSTALL, URL_INVENTORY,
+    PANEL, PANEL_DIR, URL_INSTALL, URL_INVENTORY, URL_REPLACE,
 )
 from .store import Definition, InvalidDefinition, ShortcutStore
 
@@ -64,6 +64,11 @@ CERTIFICATE_LINK_SCHEMA = validation.Schema({
 })
 
 SERVICE_INVENTORY_LINK = "inventory_link"
+SERVICE_REPLACE_LINK = "replace_link"
+REPLACE_LINK_SCHEMA = validation.Schema({
+    # Which language to write the note inside it in.
+    validation.Optional("language"): str,
+})
 INVENTORY_LINK_SCHEMA = validation.Schema({
     # Which phone is to report. Its identifier is baked into the
     # shortcut, so what comes back can be filed against it.
@@ -138,13 +143,7 @@ def _edited_since(definition: Definition) -> bool:
     date at all counts as not edited: the phone's copy is then the
     only version anybody has.
     """
-    touched = getattr(definition, "modified", "") or ""
-    if not touched:
-        return False
-    handed = getattr(definition, "handed_at", "") or ""
-    # Nothing has ever gone out for it and nothing came in: a recipe
-    # written here and never installed, which no report describes.
-    return touched > handed if handed else True
+    return bool(getattr(definition, "awaiting_phone", False))
 
 
 async def _administrator(hass: HomeAssistant, user_id: str | None) -> bool:
@@ -321,6 +320,30 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             "valid_seconds": LINK_LIFETIME,
         }
 
+    async def replace_link(call: ServiceCall) -> ServiceResponse:
+        """Return the link that installs the catching-up shortcut.
+
+        That one deletes the stale copies, opens each new shortcut's
+        own link in turn, and deletes itself. iOS asks before adding
+        every shortcut and nothing can spare anybody that; what it
+        spares them is the walk back to a browser between each.
+        """
+        if DOMAIN not in hass.data:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+
+        store: ShortcutStore = hass.data[DOMAIN]["store"]
+        if not any(one.awaiting_phone for one in store.all()):
+            raise ServiceValidationError(
+                "Every shortcut here has already been handed over.")
+
+        asked = str(call.data.get("language", ""))
+        spoken = f"?lang={asked}" if LANGUAGE_PATTERN.match(asked) else ""
+        return {
+            "link": await _signed(f"{URL_REPLACE}{spoken}", call),
+            "valid_seconds": LINK_LIFETIME,
+        }
+
     async def refresh(call: ServiceCall) -> None:
         """Ask one phone to report what it carries, right now.
 
@@ -360,6 +383,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(
         DOMAIN, SERVICE_INVENTORY_LINK, inventory_link,
         schema=INVENTORY_LINK_SCHEMA,
+        supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(
+        DOMAIN, SERVICE_REPLACE_LINK, replace_link,
+        schema=REPLACE_LINK_SCHEMA,
         supports_response=SupportsResponse.ONLY)
     hass.services.async_register(
         DOMAIN, SERVICE_CERTIFICATE_LINK, certificate_link,

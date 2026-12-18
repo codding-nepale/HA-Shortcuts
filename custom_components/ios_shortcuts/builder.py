@@ -1510,6 +1510,10 @@ DELETE_SHORTCUT = "DeleteWorkflowAction"
 # a variable name, so it is what somebody reading the shortcut on the
 # phone will see.
 DOOMED = "Shortcuts to replace"
+# And what it collects itself under, on the way out. A second name,
+# because the first list is already spent by then and appending to it
+# would hand the last deletion both.
+ITSELF = "This shortcut"
 
 # Something no shortcut name contains, wrapped around each name so
 # that "Allume La Clim" cannot match "Allume La Clim 2".
@@ -1534,26 +1538,12 @@ def apple_intent(identifier: str,
     }
 
 
-def replacer(names: list[str], language: str = "") -> list[dict[str, Any]]:
-    """The shortcut that clears the way for the ones about to arrive.
+def _sweep(names: list[str], bucket: str) -> list[dict[str, Any]]:
+    """Gather every shortcut with one of these names, then delete them.
 
-    iOS never replaces a shortcut on import. Installing one that is
-    already there leaves two, the second called "... 2", and which one
-    Siri answers to is anybody's guess. So the old copies go first —
-    and nothing outside the Shortcuts app may delete a shortcut, which
-    leaves exactly one way to do it: a shortcut that does it itself.
-
-    It walks every shortcut on the phone, keeps the ones whose names
-    are in the list it was built with, and deletes them in a single
-    action at the end — one question asked once, rather than one per
-    shortcut. Its own name is in that list, so the last thing it does
-    is remove itself.
-
-    Nothing is downloaded here and nothing is installed: no action iOS
-    offers can add a shortcut to the library without the person saying
-    yes to it, and saying yes leaves the Shortcuts app, which ends
-    whatever was running. This clears the way; the panel hands the new
-    ones over afterwards.
+    One deletion at the end rather than one inside the loop: the
+    Shortcuts app asks before it deletes, and asking thirteen times is
+    not the same favour as asking once.
     """
     listed = str(uuid.uuid4())
     wanted = str(uuid.uuid4())
@@ -1565,7 +1555,6 @@ def replacer(names: list[str], language: str = "") -> list[dict[str, Any]]:
     # comparison however many names there are.
     roll = FENCE + FENCE.join(names) + FENCE
     return [
-        _note(replace_note(language), str(uuid.uuid4())),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
             "WFWorkflowActionParameters": {
@@ -1582,10 +1571,56 @@ def replacer(names: list[str], language: str = "") -> list[dict[str, Any]]:
         when_contains(
             branch, action_output(wanted, "Text"),
             token_text([FENCE, (named, "Name"), FENCE])),
-        add_to(DOOMED, variable(ITEM)),
+        add_to(bucket, variable(ITEM)),
         closes("is.workflow.actions.conditional", branch),
         closes("is.workflow.actions.repeat.each", loop),
-        apple_intent(DELETE_SHORTCUT, {"entities": variable(DOOMED)}),
+        apple_intent(DELETE_SHORTCUT, {"entities": variable(bucket)}),
+    ]
+
+
+def _opens(url: str) -> dict[str, Any]:
+    """Open an address.
+
+    For a signed `.shortcut` link that is an install: the Shortcuts
+    app takes the file, shows what is in it, and asks. Opening the
+    link is the only way in — iOS answers `shortcuts://import-shortcut`
+    with "the shortcut URL provided was invalid" for anything it did
+    not host itself, however well signed the file behind it is.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
+        "WFWorkflowActionParameters": {
+            "UUID": str(uuid.uuid4()),
+            "WFInput": text(url),
+        },
+    }
+
+
+def replacer(names: list[str], links: list[str], myself: str,
+             language: str = "") -> list[dict[str, Any]]:
+    """One shortcut that brings a phone up to date and then leaves.
+
+    iOS never replaces a shortcut on import. Installing one that is
+    already there leaves two, the second called "... 2", and which of
+    them Siri answers to is anybody's guess. So the old copies go
+    first — and nothing outside the Shortcuts app may delete a
+    shortcut, which leaves exactly one way: a shortcut that does it.
+
+    Then it opens each new one's signed link in turn. iOS asks before
+    adding every single shortcut and there is no way around that; what
+    there is, is a run that carries on afterwards, so thirteen
+    installs are thirteen taps in one place rather than thirteen trips
+    back to a browser.
+
+    Last, it deletes itself, in a second sweep of its own. Its name is
+    deliberately not in the first list: deleting the thing that is
+    running before it has done the work is a way to do none of it.
+    """
+    return [
+        _note(replace_note(language), str(uuid.uuid4())),
+        *_sweep(names, DOOMED),
+        *[_opens(one) for one in links],
+        *_sweep([myself], ITSELF),
     ]
 
 

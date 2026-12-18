@@ -24,11 +24,19 @@ URL_DEVICES = f"{URL_API}/devices"
 URL_INVENTORY = f"{URL_API}/inventory"
 # Asking a phone to run its reporting shortcut again.
 URL_REFRESH = f"{URL_API}/refresh"
+# The shortcut that brings a phone up to date: it deletes the old
+# copies, opens each new one's link in turn, and deletes itself.
+URL_REPLACE = f"{URL_API}/replace"
 
 # What the reporting shortcut is called once it lands on a phone. It
 # is the download's filename, which is where iOS takes the name from,
 # and it is also how the phone is asked to run it again.
 REPORT_NAME = "Report my shortcuts"
+
+# And what the catching-up shortcut is called. It looks for its own
+# name on the way out, so this is the one string that has to agree
+# with the name the download is served under.
+REPLACE_NAME = "Update my shortcuts"
 
 # The event that shortcut fires. iOS lets nobody read the list of
 # shortcuts on a device, so the list is not fetched: a shortcut on the
