@@ -35,10 +35,15 @@ PERFORM = f"{HA_APP}.{PERFORM_ACTION}"
 OUTDATED = {f"{HA_APP}.PerformActionAppIntent"}
 
 # Actions that carry nothing and can be dropped without losing a
-# thing the shortcut does.
+# thing the shortcut does. A comment is not one of them: it is where
+# somebody wrote down what their shortcut is for — and where this
+# writes how to make the phone report by itself — so it is carried
+# through like anything else.
 IDLE = {
+    # Added to the end of everything this builds, so dropping it on
+    # the way in is what stops a shortcut growing a second one every
+    # time it goes round.
     "is.workflow.actions.showresult",
-    "is.workflow.actions.comment",
     "is.workflow.actions.nothing",
 }
 
@@ -429,7 +434,13 @@ def read(source: bytes) -> dict[str, Any]:
     questions: list[dict[str, Any]] = []
     steps: list[dict[str, Any]] = []
     outdated = False
-    # The whole file as one string, used only to ask whether an
+    # Whether anything in here speaks to Home Assistant at all. The
+    # app owns more than one action — Perform action, but also the
+    # ones for a switch, a light, a scene — and a shortcut built out
+    # of those is still a Home Assistant shortcut, whether or not
+    # this end can take any of it apart.
+    mentions = False
+    # Every string in the file, counted, used to ask whether an
     # action's identifier turns up anywhere but in that action.
     tally = _tally(plist)
 
@@ -437,6 +448,7 @@ def read(source: bytes) -> dict[str, Any]:
         if not isinstance(action, dict):
             raise Unreadable("That shortcut is not built the usual way.")
         identifier = str(action.get("WFWorkflowActionIdentifier", ""))
+        mentions = mentions or identifier.startswith(HA_APP)
         parameters = action.get("WFWorkflowActionParameters")
         if not isinstance(parameters, dict):
             parameters = {}
@@ -467,15 +479,27 @@ def read(source: bytes) -> dict[str, Any]:
             continue
 
         if identifier == PERFORM or identifier in OUTDATED:
-            outdated = outdated or identifier in OUTDATED
-            service, label = _service(parameters.get("action"))
-            steps.append({
-                "kind": "call",
-                "action": service,
-                "payload": _payload(parameters.get("payload"), answers),
-                "label": label,
-                "origin": str(parameters.get("UUID", "")),
-            })
+            try:
+                service, label = _service(parameters.get("action"))
+                written = {
+                    "kind": "call",
+                    "action": service,
+                    "payload": _payload(parameters.get("payload"), answers),
+                    "label": label,
+                    "origin": str(parameters.get("UUID", "")),
+                }
+            except Unreadable:
+                # It is one of ours and it still does not read: an
+                # action named in a way this end has not met, or a
+                # payload with something in it nobody here can take
+                # apart. Refusing the shortcut over it would throw
+                # away the twenty other things it does, so it is
+                # carried through like any other action instead.
+                steps.append(
+                    _phone_step(identifier, parameters, action, tally))
+            else:
+                outdated = outdated or identifier in OUTDATED
+                steps.append(written)
         else:
             # Everything else the iPhone can do. The simple ones are
             # read into something editable; the rest are carried
@@ -492,10 +516,10 @@ def read(source: bytes) -> dict[str, Any]:
 
     steps = _fold(steps, tally)
 
-    if not any(one.get("kind") == "call" for one in steps):
+    if not mentions:
         raise Unreadable(
-            "Nothing in that shortcut calls Home Assistant, so there is "
-            "nothing here to edit.")
+            "Nothing in that shortcut speaks to Home Assistant, so it is "
+            "none of this end's business.")
 
     # A question nobody ended up using would be asked for no reason —
     # unless something carried through untouched is reading it, which

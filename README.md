@@ -378,9 +378,14 @@ Four rules worth stating plainly:
   everything else an iPhone can do is kept exactly as it arrived and
   written back untouched. Dropping an action this end did not
   recognise would delete it from the phone on the next install, which
-  is a far worse answer than leaving it alone. What is still refused
-  is a file that is not a shortcut at all, one with no Home Assistant
-  action anywhere in it, and one longer than the caps below.
+  is a far worse answer than leaving it alone. That holds for the
+  companion app's other actions too, and for one of its own that
+  names something this end cannot place: the shortcut is still a
+  recipe, with that action carried rather than understood. Comments
+  are kept as written. What is refused is a file that is not a
+  shortcut at all, one that never mentions Home Assistant anywhere —
+  somebody's medication reminder is not our business — and one past
+  the caps below.
 - **Nothing is deleted from the phone.** *Remove* removes the recipe
   here. Installing an edited shortcut adds a second copy rather than
   replacing the first, which iOS names "Evening 2"; the old one is
