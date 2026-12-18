@@ -339,6 +339,14 @@ class Definition:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     created: str = ""
     modified: str = ""
+    # When this recipe was last handed to a phone as a file. What it
+    # answers is the only question that matters when a phone reports
+    # an older copy of it: has the phone had this version yet? A
+    # report is not the same question — a phone reports every half
+    # hour whatever it is carrying, so comparing against the last
+    # report lets an edit survive exactly one report and then be
+    # overwritten by the copy nobody installed.
+    handed_at: str = ""
 
     @property
     def action(self) -> str:
@@ -387,6 +395,12 @@ class Definition:
             id=str(raw.get("id") or uuid.uuid4().hex[:12]),
             created=str(raw.get("created", "")),
             modified=str(raw.get("modified", "")),
+            # `handed_at` is deliberately not read here. It is this
+            # server's own record of having handed the recipe to a
+            # phone, and a browser that could set it could tell the
+            # server a recipe it has just rewritten was installed
+            # long ago — which is exactly the right to let the
+            # phone's older copy overwrite it.
         )
 
     def to_dict(self, shown: bool = False) -> dict[str, Any]:
@@ -826,11 +840,22 @@ class ShortcutStore:
 
     async def load(self) -> None:
         data = await self._store.async_load() or {}
-        self._by_id = {
-            d["id"]: Definition.from_dict(d)
-            for d in data.get("shortcuts", [])
-            if isinstance(d, dict) and d.get("id")
-        }
+        self._by_id = {}
+        for raw in data.get("shortcuts", []):
+            if not isinstance(raw, dict) or not raw.get("id"):
+                continue
+            kept = Definition.from_dict(raw)
+            # Put back here rather than in `from_dict`, which also
+            # reads what browsers send: this one is the server's own
+            # note of having handed the recipe over, and nobody else
+            # gets to write it.
+            # A recipe stored before this was written down has no
+            # such date, and most of them came off a phone in the
+            # first place. Counting those as in step is what keeps an
+            # upgrade from treating every shortcut on the phone as
+            # something nobody wants.
+            kept.handed_at = str(raw.get("handed_at", "")) or kept.modified
+            self._by_id[kept.id] = kept
         devices = [
             Device.from_dict(d) for d in data.get("devices", [])
             if isinstance(d, dict) and d.get("id")
@@ -1024,9 +1049,43 @@ class ShortcutStore:
         definition.id = ident
         definition.created = previous.created
         definition.modified = _now()
+        # When the phone was last given this recipe is a fact about
+        # what happened, not about the version just written: an edit
+        # does not un-hand what was handed, and the two dates
+        # together are what say the phone is behind.
+        definition.handed_at = previous.handed_at
         self._by_id[ident] = definition
         await self._save()
         return definition
+
+    async def note_in_step(self, ident: str) -> None:
+        """Remember that this recipe is what the phone is carrying.
+
+        Said when a copy taken off a phone is written here: the two
+        agree as of now, so the phone's next copy of it is allowed to
+        land. Without this an imported recipe would look like
+        something edited here and never installed, and the phone
+        would never be able to update what it was the source of.
+        """
+        definition = self._by_id.get(ident)
+        if definition is None:
+            return
+        definition.handed_at = definition.modified
+        await self._save()
+
+    async def note_handed(self, ident: str) -> None:
+        """Remember that the file for this recipe has gone out.
+
+        Said by the server about itself, when it signs and serves the
+        file. Until it is said, a phone reporting an older copy of
+        this recipe is reporting one it was never given, and its copy
+        does not get to overwrite what is here.
+        """
+        definition = self._by_id.get(ident)
+        if definition is None:
+            return
+        definition.handed_at = _now()
+        await self._save()
 
     async def remove(self, ident: str) -> bool:
         if self._by_id.pop(ident, None) is None:

@@ -2963,16 +2963,22 @@ class IosShortcutsPanel extends HTMLElement {
     const phone = (this._status?.devices || [])
       .find((one) => one.id === this._phoneId);
     const said = Date.parse(phone?.reported_at || "");
-    if (!Number.isFinite(said)) return [];
     // The ones handed over since this page was opened are not offered
     // again. The phone cannot say it took them until it next reports,
     // and offering the same fourteen a second time would read as
     // nothing having happened. A reload asks again from scratch.
-    const handed = this._handed || new Set();
+    const sent = this._handed || new Set();
     return this._items.filter((one) => {
-      if (handed.has(one.id)) return false;
+      if (sent.has(one.id)) return false;
       const touched = Date.parse(one.modified || one.created || "");
-      return Number.isFinite(touched) && touched > said;
+      if (!Number.isFinite(touched)) return false;
+      // What the phone was last given beats what it last said: a
+      // phone reports every half hour whatever it carries, so an
+      // edit measured against its last report looks installed the
+      // moment it reports again, having gone nowhere.
+      const handed = Date.parse(one.handed_at || "");
+      if (Number.isFinite(handed)) return touched > handed;
+      return Number.isFinite(said) && touched > said;
     });
   }
 

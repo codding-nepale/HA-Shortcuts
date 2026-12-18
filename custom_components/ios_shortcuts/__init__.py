@@ -123,17 +123,28 @@ def _same(here: Definition, there: Definition) -> bool:
             == [asdict(one) for one in there.questions])
 
 
-def _edited_since(definition: Definition, device: Any) -> bool:
-    """Was this recipe touched here after that phone last reported?
+def _edited_since(definition: Definition) -> bool:
+    """Has this recipe been changed here and not yet handed over?
+
+    The question is not whether the edit is recent. It is whether the
+    phone has ever been given this version — because a phone reports
+    every half hour whatever it is carrying, and an edit measured
+    against the last report survives exactly one report before the
+    copy nobody installed overwrites it. Measured against the last
+    time the file went out, an edit waits as long as it takes.
 
     Both dates are written by this server in the same format, so
     comparing the strings compares the moments. A recipe with no
-    date, or a phone that has never reported, counts as not edited:
-    the phone's copy is then the only version anybody has.
+    date at all counts as not edited: the phone's copy is then the
+    only version anybody has.
     """
     touched = getattr(definition, "modified", "") or ""
-    reported = getattr(device, "reported_at", "") or ""
-    return bool(touched and reported and touched > reported)
+    if not touched:
+        return False
+    handed = getattr(definition, "handed_at", "") or ""
+    # Nothing has ever gone out for it and nothing came in: a recipe
+    # written here and never installed, which no report describes.
+    return touched > handed if handed else True
 
 
 async def _administrator(hass: HomeAssistant, user_id: str | None) -> bool:
@@ -495,7 +506,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await store.note_refusal(device, name, str(error))
             return
 
-        record = store.device(device)
         held = store.all()
         existing = next(
             (one for one in held
@@ -525,11 +535,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # by the older copy still on the phone, silently, within
             # the half hour. Whichever was touched last wins, and the
             # other is named rather than lost.
-            if _edited_since(existing, record):
+            if _edited_since(existing):
                 await store.note_refusal(device, name, (
-                    "Edited here since the phone last reported, so the "
-                    "copy on the phone was left alone. Install this one "
-                    "to put them back in step."))
+                    "Edited here and not installed on the phone yet, "
+                    "so the copy on the phone was left alone. Install "
+                    "this one to put them back in step."))
                 return
 
         try:
@@ -537,6 +547,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 await store.replace(existing.id, definition)
             else:
                 await store.add(definition)
+            # Taking the phone's copy puts the two in step, which is
+            # what lets the phone's next copy of it win in turn. The
+            # alternative — an imported recipe looking forever like
+            # something edited here and never installed — would stop
+            # the phone updating anything it was the source of.
+            await store.note_in_step(definition.id)
         except InvalidDefinition as error:
             _LOGGER.debug(
                 "The shortcut '%s' came back in a shape this end will "
