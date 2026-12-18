@@ -1817,4 +1817,10 @@ class IosShortcutsPanel extends HTMLElement {
   }
 }
 
-customElements.define("ios-shortcuts-panel", IosShortcutsPanel);
+// Home Assistant imports this module again every time the panel is
+// opened afresh, and a second define() throws -- an uncaught error in
+// the log on every visit. The first registration is the one that
+// counts; the element is already there and still works.
+if (!customElements.get("ios-shortcuts-panel")) {
+  customElements.define("ios-shortcuts-panel", IosShortcutsPanel);
+}

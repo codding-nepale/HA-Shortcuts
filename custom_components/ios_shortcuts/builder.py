@@ -121,6 +121,29 @@ def token_text(parts: list[str | tuple[str, str]]) -> dict[str, Any]:
     }
 
 
+def action_output(identifier: str, output: str) -> dict[str, Any]:
+    """An earlier action's result, handed whole to another action.
+
+    `token_text` drops an output into the middle of a string. This
+    passes the value itself, which is what a list needs: flattened
+    into text first, a list of names would arrive as a single line.
+
+    Laying actions out in order is not enough. A shortcut built
+    without this reached the phone with its first three inputs
+    unbound -- the editor showed them as empty placeholders, with
+    none of the connecting lines a linked action draws -- and the
+    chain reported an empty list every time.
+    """
+    return {
+        "Value": {
+            "Type": "ActionOutput",
+            "OutputUUID": identifier,
+            "OutputName": output,
+        },
+        "WFSerializationType": "WFTextTokenAttachment",
+    }
+
+
 def app_entity(identifier: str, title: str, subtitle: str = "") -> dict[str, Any]:
     """A reference to something the app owns — a server, an action.
 
@@ -354,27 +377,35 @@ def inventory(event: str, device: str,
     Apple's own "Get My Shortcuts". So the list is not fetched; it is
     reported, by a shortcut the phone runs.
 
-    Each action takes the one before it as its input, which is what
-    the Shortcuts app does when actions are simply laid out in order.
+    Every action names the one before it as its input. Order alone
+    looked like enough and was not: the first build left those inputs
+    unset, and the phone dutifully reported nothing at all.
+
     The names are base64-encoded before they go anywhere near the
     event: a shortcut called `Papa's "quick" lights` would otherwise
     walk straight through the JSON the event carries.
     """
+    listed = str(uuid.uuid4())
     names = str(uuid.uuid4())
+    joined = str(uuid.uuid4())
     encoded = str(uuid.uuid4())
     return [
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": str(uuid.uuid4())},
+            "WFWorkflowActionParameters": {"UUID": listed},
         },
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getitemname",
-            "WFWorkflowActionParameters": {"UUID": names},
+            "WFWorkflowActionParameters": {
+                "UUID": names,
+                "WFInput": action_output(listed, "Shortcuts"),
+            },
         },
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.text.combine",
             "WFWorkflowActionParameters": {
-                "UUID": str(uuid.uuid4()),
+                "UUID": joined,
+                "WFInput": action_output(names, "Name"),
                 "WFTextSeparator": "New Lines",
             },
         },
@@ -382,6 +413,7 @@ def inventory(event: str, device: str,
             "WFWorkflowActionIdentifier": "is.workflow.actions.base64encode",
             "WFWorkflowActionParameters": {
                 "UUID": encoded,
+                "WFInput": action_output(joined, "Combined Text"),
                 "WFEncodeMode": "Encode",
                 # One line, so that what arrives is one value.
                 "WFBase64LineBreakMode": "None",

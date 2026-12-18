@@ -13,6 +13,7 @@ temporary directory that is removed whether or not it succeeds.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import platform
@@ -183,12 +184,30 @@ async def sign(unsigned: bytes, identity: Identity) -> bytes:
         return await _run(binary, unsigned, identity)
 
 
+def _collect(target: Path, output: bytes) -> bytes:
+    """Read back what the signer produced, or say what went wrong.
+
+    The tool reports some failures on stdout while still exiting
+    zero, so the file itself is the only reliable verdict.
+    """
+    if not target.exists() or target.stat().st_size == 0:
+        detail = output.decode("utf-8", "replace").strip()
+        raise SigningError(f"Signing produced nothing. {detail}".strip())
+    return target.read_bytes()
+
+
 async def _run(binary: Path, unsigned: bytes, identity: Identity) -> bytes:
-    workspace = Path(tempfile.mkdtemp(prefix="ios_shortcuts_"))
+    # Every touch of the disk goes to a worker thread. Home Assistant
+    # watches for file calls made on the event loop and logs each one,
+    # and it is right to: while this writes and reads, nothing else in
+    # the house is being served.
+    loop = asyncio.get_running_loop()
+    workspace = Path(await loop.run_in_executor(
+        None, functools.partial(tempfile.mkdtemp, prefix="ios_shortcuts_")))
     try:
         source = workspace / "unsigned.shortcut"
         target = workspace / "signed.shortcut"
-        source.write_bytes(unsigned)
+        await loop.run_in_executor(None, source.write_bytes, unsigned)
 
         process = await asyncio.create_subprocess_exec(
             str(binary), "sign",
@@ -207,12 +226,12 @@ async def _run(binary: Path, unsigned: bytes, identity: Identity) -> bytes:
             await process.wait()
             raise SigningError("The signer did not finish in time.")
 
-        # The tool reports some failures on stdout while still exiting
-        # zero, so the file itself is the only reliable verdict.
-        if not target.exists() or target.stat().st_size == 0:
-            detail = output.decode("utf-8", "replace").strip()
-            raise SigningError(f"Signing produced nothing. {detail}".strip())
-
-        return target.read_bytes()
+        return await loop.run_in_executor(None, _collect, target, output)
     finally:
-        shutil.rmtree(workspace, ignore_errors=True)
+        # Shielded: a browser that walks away mid-request cancels this
+        # task, and an ordinary await in a finally would be cut off
+        # before it ran, leaving the workspace on disk. Shielding lets
+        # the removal finish even as the cancellation travels on.
+        await asyncio.shield(loop.run_in_executor(
+            None, functools.partial(shutil.rmtree, workspace,
+                                    ignore_errors=True)))
