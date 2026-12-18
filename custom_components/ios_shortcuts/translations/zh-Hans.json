@@ -39,6 +39,10 @@
         "device": {
           "name": "设备",
           "description": "这份汇报说的是哪台 iPhone。"
+        },
+        "language": {
+          "name": "语言",
+          "description": "快捷指令内部的说明写成哪种语言。留空则用服务器自身的语言。"
         }
       }
     },

@@ -39,6 +39,10 @@
         "device": {
           "name": "Device",
           "description": "Which iPhone the report will be about."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Which language to write the instructions inside the shortcut in. The server's own, if left empty."
         }
       }
     },

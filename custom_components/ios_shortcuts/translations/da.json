@@ -39,6 +39,10 @@
         "device": {
           "name": "Enhed",
           "description": "Hvilken iPhone rapporten handler om."
+        },
+        "language": {
+          "name": "Sprog",
+          "description": "Hvilket sprog vejledningen inde i genvejen skrives på. Tomt betyder serverens eget."
         }
       }
     },

@@ -39,6 +39,10 @@
         "device": {
           "name": "Zariadenie",
           "description": "Ktorého iPhonu sa hlásenie týka."
+        },
+        "language": {
+          "name": "Jazyk",
+          "description": "V akom jazyku napísať pokyny vnútri skratky. Prázdne znamená jazyk servera."
         }
       }
     },

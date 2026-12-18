@@ -21,6 +21,11 @@ inventory_link:
       example: 4f2c9a1be730
       selector:
         text:
+    language:
+      required: false
+      example: fr
+      selector:
+        text:
 
 refresh:
   fields:

@@ -68,6 +68,10 @@ INVENTORY_LINK_SCHEMA = validation.Schema({
     # Which phone is to report. Its identifier is baked into the
     # shortcut, so what comes back can be filed against it.
     validation.Required("device"): str,
+    # Which language to write the instructions inside it in. The
+    # panel sends the one it is being read in, which is the person's
+    # own rather than the server's; left out, the server's is used.
+    validation.Optional("language"): str,
 })
 
 SERVICE_REFRESH = "refresh"
@@ -77,6 +81,10 @@ REFRESH_SCHEMA = validation.Schema({
 })
 
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
+
+# A language tag, as the frontend writes them: "fr", "pt-BR",
+# "zh-Hans". Nothing else goes into a link.
+LANGUAGE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 
 # And how many recipes a phone may fill this list with on its own.
 # The same number as the names one may report: a phone past it was
@@ -288,8 +296,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         if not DEVICE_PATTERN.match(device):
             raise ServiceValidationError(f"'{device}' is not a device id.")
 
+        # Written into the link before it is signed, so that what the
+        # view reads is what was asked for and not what somebody
+        # appended to the URL afterwards.
+        asked = str(call.data.get("language", ""))
+        spoken = f"&lang={asked}" if LANGUAGE_PATTERN.match(asked) else ""
         return {
-            "link": await _signed(f"{URL_INVENTORY}?device={device}", call),
+            "link": await _signed(
+                f"{URL_INVENTORY}?device={device}{spoken}", call),
             "valid_seconds": LINK_LIFETIME,
         }
 

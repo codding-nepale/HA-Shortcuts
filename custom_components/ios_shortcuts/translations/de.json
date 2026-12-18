@@ -39,6 +39,10 @@
         "device": {
           "name": "Gerät",
           "description": "Um welches iPhone es in der Meldung geht."
+        },
+        "language": {
+          "name": "Sprache",
+          "description": "In welcher Sprache die Anleitung im Kurzbefehl geschrieben wird. Leer gelassen, die des Servers."
         }
       }
     },

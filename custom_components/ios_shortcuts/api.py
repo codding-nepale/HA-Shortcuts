@@ -51,6 +51,10 @@ from .store import (
 # A device identifier, as Home Assistant's registry mints them.
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
 
+# A language tag, as the frontend writes them: "fr", "pt-BR",
+# "zh-Hans". Anything else is not a language and is ignored.
+LANGUAGE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
+
 # The integration the Home Assistant app registers itself under. A
 # phone that is not in there is a phone this cannot reach, which is
 # why the panel sends people to install the app first.
@@ -447,6 +451,21 @@ class FileView(HomeAssistantView):
         )
 
 
+def _spoken(request: web.Request, hass: HomeAssistant) -> str:
+    """Which language to write the shortcut's instructions in.
+
+    The person downloading it reads Home Assistant in their own
+    language, which is not always the server's — a house set up in
+    English, read in French. The panel says which when it asks for
+    the link, and the signature covers that, so it cannot be a
+    stranger's choice. Without one, the server's.
+    """
+    asked = request.query.get("lang", "")
+    if LANGUAGE_PATTERN.match(asked):
+        return asked
+    return hass.config.language or ""
+
+
 class InventoryView(HomeAssistantView):
     """The shortcut that reports what is already on a phone.
 
@@ -473,8 +492,7 @@ class InventoryView(HomeAssistantView):
 
         body = builder.plist_bytes(builder.shortcut_plist(
             builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass),
-                              hass.config.language or "")))
+                              server_name(hass), _spoken(request, hass))))
         try:
             signed = await signing.sign(body, _identity(request))
         except signing.SigningError as error:

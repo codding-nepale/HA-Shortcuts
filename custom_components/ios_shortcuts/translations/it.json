@@ -39,6 +39,10 @@
         "device": {
           "name": "Dispositivo",
           "description": "Di quale iPhone parlerà il rapporto."
+        },
+        "language": {
+          "name": "Lingua",
+          "description": "In quale lingua scrivere le istruzioni dentro il comando rapido. Se lasciato vuoto, quella del server."
         }
       }
     },

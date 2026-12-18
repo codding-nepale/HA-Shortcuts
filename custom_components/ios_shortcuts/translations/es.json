@@ -39,6 +39,10 @@
         "device": {
           "name": "Dispositivo",
           "description": "De qué iPhone hablará el informe."
+        },
+        "language": {
+          "name": "Idioma",
+          "description": "En qué idioma escribir las instrucciones dentro del atajo. Si se deja vacío, el del servidor."
         }
       }
     },

@@ -39,6 +39,10 @@
         "device": {
           "name": "Enhet",
           "description": "Hvilken iPhone rapporten gjelder."
+        },
+        "language": {
+          "name": "Språk",
+          "description": "Hvilket språk veiledningen inne i snarveien skrives på. Tomt betyr serverens eget."
         }
       }
     },

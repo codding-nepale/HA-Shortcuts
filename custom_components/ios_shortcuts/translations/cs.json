@@ -39,6 +39,10 @@
         "device": {
           "name": "Zařízení",
           "description": "Kterého iPhonu se hlášení týká."
+        },
+        "language": {
+          "name": "Jazyk",
+          "description": "V jakém jazyce napsat pokyny uvnitř zkratky. Prázdné znamená jazyk serveru."
         }
       }
     },

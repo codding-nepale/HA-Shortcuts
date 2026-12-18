@@ -39,6 +39,10 @@
         "device": {
           "name": "Dispositivo",
           "description": "Sobre qual iPhone será o relatório."
+        },
+        "language": {
+          "name": "Idioma",
+          "description": "Em que idioma escrever as instruções dentro do atalho. Se ficar vazio, o do servidor."
         }
       }
     },

@@ -39,6 +39,10 @@
         "device": {
           "name": "Appareil",
           "description": "De quel iPhone parlera le rapport."
+        },
+        "language": {
+          "name": "Langue",
+          "description": "Dans quelle langue écrire les instructions à l'intérieur du raccourci. Celle du serveur si ce champ reste vide."
         }
       }
     },

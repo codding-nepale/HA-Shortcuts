@@ -319,8 +319,15 @@ phone**. Apple does not let an automation be handed over the way a
 shortcut can: only the person holding the phone can create one. So
 the instructions are written where they are needed — as the first
 thing inside the reporting shortcut, and folded away under *Have the
-phone report by itself* in the panel. Both are in the language Home
-Assistant is set to, in all fifteen it speaks.
+phone report by itself* in the panel.
+
+Both are in **your** language, in all fifteen this speaks: the one
+you read Home Assistant in, which is not always the one the house
+was set up in. The panel says which when it asks for the link, and
+the signature covers it, so it is your choice and not a stranger's.
+A link made by `ios_shortcuts.inventory_link` from an automation has
+nobody reading it, so it uses the server's language unless its
+`language` field says otherwise.
 
 In the Shortcuts app: **Automation** → **+** → **Time of Day** → pick
 a time and *Daily* → **Next** → **New Blank Automation** → **Run

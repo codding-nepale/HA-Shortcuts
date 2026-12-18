@@ -812,7 +812,10 @@ class IosShortcutsPanel extends HTMLElement {
       // The phone it is meant to report on is written into the
       // shortcut itself, so the answer says which phone it came from
       // without this end having to take the phone's word for it.
-      ? [`${shortcutId}_link`, { device }]
+      // The instructions written inside it are in the language this
+      // page is being read in — the person's own, which is not
+      // always the one the server was set up in.
+      ? [`${shortcutId}_link`, { device, language: this._hass?.language || "" }]
       : shortcutId
         ? ["link", { shortcut: shortcutId }]
         // The device rides inside the signature, so the server can

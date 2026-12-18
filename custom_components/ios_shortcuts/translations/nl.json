@@ -39,6 +39,10 @@
         "device": {
           "name": "Apparaat",
           "description": "Over welke iPhone het rapport gaat."
+        },
+        "language": {
+          "name": "Taal",
+          "description": "In welke taal de instructies in de opdracht worden geschreven. Leeg gelaten, die van de server."
         }
       }
     },

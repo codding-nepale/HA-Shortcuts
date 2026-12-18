@@ -39,6 +39,10 @@
         "device": {
           "name": "Urządzenie",
           "description": "Którego iPhone'a dotyczy raport."
+        },
+        "language": {
+          "name": "Język",
+          "description": "W jakim języku zapisać instrukcje wewnątrz skrótu. Puste oznacza język serwera."
         }
       }
     },
