@@ -36,7 +36,6 @@ from homeassistant.core import (
     Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse,
 )
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -78,12 +77,6 @@ REFRESH_SCHEMA = validation.Schema({
 })
 
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
-
-# How often a phone that took the reporting shortcut is asked again.
-# Half an hour is what the list is worth: long enough that the
-# notification is not a nuisance, short enough that an edit made on
-# the phone shows up here the same afternoon.
-REPORT_EVERY = timedelta(minutes=30)
 
 # And how many recipes a phone may fill this list with on its own.
 # The same number as the names one may report: a phone past it was
@@ -547,32 +540,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.bus.async_listen(EVENT_INVENTORY, reported))
     entry.async_on_unload(
         hass.bus.async_listen(EVENT_IMPORT, imported))
-
-    async def sweep(_now: Any) -> None:
-        """Ask every phone that took the shortcut, on the half hour.
-
-        The schedule is this integration's own. Taking the reporting
-        shortcut switches it on for that phone and the panel switches
-        it off again — there is no automation to write, nothing to
-        copy into a YAML file, and nothing that silently stops
-        working because somebody renamed something.
-
-        What goes out is a notification. Whoever is holding the phone
-        taps it, or does not; nothing here runs anything on an iPhone,
-        because nothing can.
-        """
-        for ident in store.scheduled():
-            try:
-                await api.nudge(hass, ident)
-            except api.Unreachable as missing:
-                _LOGGER.debug("Nothing to notify on %s: %s", ident, missing)
-            except Exception:  # noqa: BLE001 - a timer must not die here
-                _LOGGER.exception(
-                    "Could not ask %s for a report; will try again later",
-                    ident)
-
-    entry.async_on_unload(
-        async_track_time_interval(hass, sweep, REPORT_EVERY))
 
     api.register(hass)
 

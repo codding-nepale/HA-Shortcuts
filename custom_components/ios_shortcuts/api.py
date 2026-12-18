@@ -183,8 +183,6 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
             # itself, so this is where anybody finds out.
             "refused": dict(device.refused) if device else {},
             "trouble": device.trouble if device else "",
-            # Whether Home Assistant asks this one on its own.
-            "auto": bool(device.auto) if device else False,
         })
     # The ones that are ready first: on a phone, that is the one the
     # panel should be defaulting to.
@@ -219,7 +217,8 @@ def to_shortcut(definition: Definition, called: str = "") -> builder.Shortcut:
         server_name=called or None,
         steps=[
             builder.Step(action=step.action, payload=step.payload,
-                         label=step.label)
+                         label=step.label, kind=step.kind,
+                         data=dict(step.data), origin=step.origin)
             for step in definition.steps
         ],
         questions=[
@@ -228,6 +227,7 @@ def to_shortcut(definition: Definition, called: str = "") -> builder.Shortcut:
                 prompt=q.prompt,
                 input_type=q.type,
                 default=q.default,
+                origin=q.origin,
             )
             for q in definition.questions
         ],
@@ -336,17 +336,6 @@ class DeviceItemView(HomeAssistantView):
             return self.json(
                 {"error": "No such phone is registered here."},
                 status_code=404)
-
-        # Turning the half-hourly ask off, or back on, is a change on
-        # its own: it says nothing about whether the root is trusted,
-        # so it is not made to travel with that answer.
-        if "auto" in body and "trusted" not in body:
-            store = _store(request)
-            wanted = bool(body.get("auto"))
-            await store.set_auto(ident, wanted)
-            record = store.device(ident)
-            return self.json(
-                record.to_dict() if record else {"id": ident, "auto": wanted})
 
         trusted = bool(body.get("trusted"))
         # The caller says how it knows; only the two answers this
@@ -484,18 +473,13 @@ class InventoryView(HomeAssistantView):
 
         body = builder.plist_bytes(builder.shortcut_plist(
             builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass))))
+                              server_name(hass),
+                              hass.config.language or "")))
         try:
             signed = await signing.sign(body, _identity(request))
         except signing.SigningError as error:
             _LOGGER.error("Could not sign the inventory shortcut: %s", error)
             return web.Response(status=500, text=f"Signing failed: {error}")
-
-        # Taking this shortcut is the whole of setting the schedule
-        # up. There is no automation to write and nothing else to
-        # switch on: from here Home Assistant asks the phone itself,
-        # every half hour, until somebody says otherwise.
-        await store.set_auto(device_id, True)
 
         return web.Response(
             body=signed,

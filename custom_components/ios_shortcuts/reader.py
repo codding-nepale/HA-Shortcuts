@@ -17,7 +17,7 @@ import plistlib
 import re
 from typing import Any
 
-from .builder import HA_APP, PERFORM_ACTION
+from .builder import HA_APP, PERFORM_ACTION, sealed
 
 # Actions this end understands.
 ASK = "is.workflow.actions.ask"
@@ -48,7 +48,7 @@ SERVICE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 # range as "{offset, length}".
 RANGE = re.compile(r"^\{\s*(\d+)\s*,\s*(\d+)\s*\}$")
 
-MAX_STEPS = 40
+MAX_STEPS = 60
 MAX_QUESTIONS = 20
 
 # How much of an action's own name a refusal will quote back.
@@ -166,6 +166,196 @@ def _service(entity: Any) -> tuple[str, str]:
     return service, label
 
 
+# The iPhone's own actions this end can read into something
+# editable. Everything else it meets is carried through untouched.
+TEXT_ACTION = "is.workflow.actions.gettext"
+DELAY_ACTION = "is.workflow.actions.delay"
+NOTIFY_ACTION = "is.workflow.actions.notification"
+SPEAK_ACTION = "is.workflow.actions.speaktext"
+
+
+def _flat(value: Any) -> str:
+    """Everything in a structure as one string, for searching."""
+    return repr(value)
+
+
+def _only_words(value: Any) -> str | None:
+    """The text of a field, when it is only text.
+
+    A field that has something slotted into it — the answer to a
+    question, another action's output — is not editable here as
+    plain words, and pretending otherwise would drop whatever was
+    slotted in. Those are kept as they came instead.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        inner = value.get("Value")
+        if isinstance(inner, str):
+            return inner
+        if isinstance(inner, dict):
+            if inner.get("attachmentsByRange"):
+                return None
+            said = inner.get("string")
+            if isinstance(said, str):
+                return said
+    return None
+
+
+def _phone_step(identifier: str, parameters: dict[str, Any],
+                action: dict[str, Any], blob: str) -> dict[str, Any]:
+    """One of the iPhone's own actions, read as far as it can be."""
+    held = str(parameters.get("UUID", ""))
+    # An action whose output something else reads keeps its identity:
+    # rewriting it would hand the reader a different action.
+    alone = not held or blob.count(held) <= 1
+
+    if alone:
+        if identifier == TEXT_ACTION:
+            words = _only_words(parameters.get("WFTextActionText"))
+            if words is not None:
+                return {"kind": "text", "origin": held, "label": "Text",
+                        "data": {"text": words}}
+
+        if identifier == DELAY_ACTION:
+            seconds = parameters.get("WFDelayTime")
+            if isinstance(seconds, (int, float)) and not isinstance(
+                    seconds, bool):
+                return {"kind": "wait", "origin": held, "label": "Wait",
+                        "data": {"seconds": float(seconds)}}
+
+        if identifier == NOTIFY_ACTION:
+            title = _only_words(parameters.get("WFNotificationActionTitle"))
+            body = _only_words(parameters.get("WFNotificationActionBody"))
+            if title is not None and body is not None:
+                return {
+                    "kind": "notify", "origin": held,
+                    "label": "Show Notification",
+                    "data": {
+                        "title": title, "body": body,
+                        "sound": bool(parameters.get(
+                            "WFNotificationActionSound", True)),
+                    },
+                }
+
+    return {"kind": "keep", "origin": held, "label": _shown(identifier),
+            "data": {"raw": action}}
+
+
+def _reads(value: Any, identifier: str) -> bool:
+    """Whether a field takes its value from a given action's output."""
+    if not isinstance(value, dict):
+        return False
+    inner = value.get("Value")
+    if not isinstance(inner, dict):
+        return False
+    return (inner.get("Type") == "ActionOutput"
+            and str(inner.get("OutputUUID", "")) == identifier)
+
+
+def _number(value: Any) -> float | None:
+    """A plain number, or nothing if the field holds something else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _speech(first: dict[str, Any], second: dict[str, Any],
+            blob: str) -> dict[str, Any] | None:
+    """One Speak Text step, out of the pair the phone stores it as.
+
+    Apple's Speak Text has no text of its own: it says whatever the
+    action before it handed over. Read apart, that pair is two
+    actions nobody here can edit, so a shortcut built on this end
+    would stop being editable the first time the phone reported it
+    back. Put back together, it is the step somebody wrote.
+    """
+    if first.get("kind") != "keep" or second.get("kind") != "keep":
+        return None
+    said, speaking = first["data"]["raw"], second["data"]["raw"]
+    if said.get("WFWorkflowActionIdentifier") != TEXT_ACTION:
+        return None
+    if speaking.get("WFWorkflowActionIdentifier") != SPEAK_ACTION:
+        return None
+
+    words = said.get("WFWorkflowActionParameters", {})
+    spoken = speaking.get("WFWorkflowActionParameters", {})
+    held = str(words.get("UUID", ""))
+    # The words have to be the ones this one speaks, and nothing else
+    # may be reading either half: folding a pair somebody else
+    # depends on would leave that reader pointing at nothing.
+    if not held or not _reads(spoken.get("WFInput"), held):
+        return None
+    if blob.count(held) > 2:
+        return None
+    mine = str(spoken.get("UUID", ""))
+    if mine and blob.count(mine) > 1:
+        return None
+    text = _only_words(words.get("WFTextActionText"))
+    if text is None:
+        return None
+
+    # "Default" is what the editor writes for "whatever the phone is
+    # set to"; here that is simply no choice at all.
+    chosen = [
+        "" if _plain(spoken.get(name)) == "Default"
+        else _plain(spoken.get(name))
+        for name in ("WFSpeakTextLanguage", "WFSpeakTextVoice")]
+    data: dict[str, Any] = {
+        "text": text,
+        "wait": bool(spoken.get("WFSpeakTextWait", True)),
+        "language": chosen[0],
+        "voice": chosen[1],
+    }
+    for key, name in (("rate", "WFSpeakTextRate"),
+                      ("pitch", "WFSpeakTextPitch")):
+        found = _number(spoken.get(name))
+        if found is not None:
+            data[key] = found
+    return {"kind": "speak", "origin": mine, "label": "Speak Text",
+            "data": data}
+
+
+def _fold(steps: list[dict[str, Any]], blob: str) -> list[dict[str, Any]]:
+    """Put back together the steps the phone stores as several."""
+    folded: list[dict[str, Any]] = []
+    at = 0
+    while at < len(steps):
+        if at + 1 < len(steps):
+            together = _speech(steps[at], steps[at + 1], blob)
+            if together is not None:
+                folded.append(together)
+                at += 2
+                continue
+        folded.append(steps[at])
+        at += 1
+    return folded
+
+
+def _sealed(step: dict[str, Any]) -> dict[str, Any]:
+    """A step with its carried action packed down for storage.
+
+    A shortcut may hold an image, or a date: a property list has
+    types JSON has not. Kept as a structure, an everyday shortcut
+    with a photo in it could not be written to disk at all — so what
+    is carried through is kept as its own property list instead.
+    """
+    if step.get("kind") != "keep":
+        return step
+    try:
+        packed = sealed(step["data"]["raw"])
+    except Exception as why:  # noqa: BLE001 - whatever plistlib minds
+        # Turned into the refusal everything else here uses, rather
+        # than thrown at whoever called: this runs on the event bus,
+        # where a stray exception is only a line in the log.
+        raise Unreadable(
+            "One of its actions holds something this cannot write "
+            "back down.") from why
+    return {**step, "data": {"plist": packed}}
+
+
 def _shown(identifier: str) -> str:
     """An action's name, for a refusal somebody has to act on.
 
@@ -200,6 +390,9 @@ def read(source: bytes) -> dict[str, Any]:
     questions: list[dict[str, Any]] = []
     steps: list[dict[str, Any]] = []
     outdated = False
+    # The whole file as one string, used only to ask whether an
+    # action's identifier turns up anywhere but in that action.
+    spoken = _flat(plist)
 
     for action in actions:
         if not isinstance(action, dict):
@@ -224,6 +417,9 @@ def read(source: bytes) -> dict[str, Any]:
                 "prompt": prompt,
                 "type": str(parameters.get("WFInputType", "Text")),
                 "default": None if default is None else _plain(default),
+                # Something further down may be reading this answer by
+                # the identifier it has here, so it keeps it.
+                "origin": held,
             })
             if len(questions) > MAX_QUESTIONS:
                 raise Unreadable(
@@ -235,31 +431,48 @@ def read(source: bytes) -> dict[str, Any]:
             outdated = outdated or identifier in OUTDATED
             service, label = _service(parameters.get("action"))
             steps.append({
+                "kind": "call",
                 "action": service,
                 "payload": _payload(parameters.get("payload"), answers),
                 "label": label,
+                "origin": str(parameters.get("UUID", "")),
             })
-            if len(steps) > MAX_STEPS:
-                raise Unreadable(
-                    f"That shortcut does more than {MAX_STEPS} things.")
-            continue
+        else:
+            # Everything else the iPhone can do. The simple ones are
+            # read into something editable; the rest are carried
+            # through exactly as they came. Nothing is refused for
+            # being unfamiliar — a recipe that dropped an action would
+            # delete it from the phone on the next install, and this
+            # end not recognising something is no reason for that.
+            steps.append(_phone_step(identifier, parameters, action, spoken))
 
-        raise Unreadable(
-            f"It uses an action this end cannot keep: {_shown(identifier)}. "
-            "Only Home Assistant actions and the questions asked before "
-            "them can be edited here.")
+        if len(steps) > MAX_STEPS:
+            raise Unreadable(
+                f"That shortcut does more than {MAX_STEPS} things.")
 
-    if not steps:
+    steps = _fold(steps, spoken)
+
+    if not any(one.get("kind") == "call" for one in steps):
         raise Unreadable(
             "Nothing in that shortcut calls Home Assistant, so there is "
             "nothing here to edit.")
 
-    # A question nobody ended up using would be asked for no reason.
-    used = [step["payload"] for step in steps]
+    # A question nobody ended up using would be asked for no reason —
+    # unless something carried through untouched is reading it, which
+    # this end cannot see into well enough to judge.
+    used = [step.get("payload", "") for step in steps]
+    carried = [one for one in steps if one.get("kind") == "keep"]
     questions = [
         one for one in questions
         if any("{" + one["name"] + "}" in payload for payload in used)
+        or (one["origin"] and any(
+            one["origin"] in _flat(step["data"]["raw"]) for step in carried))
     ]
+    # The passes above search inside the actions carried through, so
+    # they need them as structures. Only now are they packed down to
+    # something that can be written to disk.
+    steps = [_sealed(one) for one in steps]
+
     # `outdated` says the file was written in a shape the phone no
     # longer runs. Building it again is what repairs it, so the panel
     # offers that in place of a plain install.

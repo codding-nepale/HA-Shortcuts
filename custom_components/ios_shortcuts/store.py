@@ -23,6 +23,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from .builder import carried
 from .const import STORAGE_KEY, STORAGE_VERSION
 
 # A Home Assistant service name: "domain.service".
@@ -40,7 +41,7 @@ MAX_PAYLOAD = 4000
 MAX_QUESTIONS = 10
 # Steps in one shortcut. Generous for anything a person assembles by
 # hand, and a bound on what a single recipe can cost to store.
-MAX_STEPS = 20
+MAX_STEPS = 60
 
 # Phones, not a fleet. The limit is there so that a loop somewhere
 # cannot quietly fill the storage file with them.
@@ -104,11 +105,6 @@ class Device:
     refused: dict[str, str] = field(default_factory=dict)
     # Something wrong with the whole report rather than one shortcut.
     trouble: str = ""
-    # Whether Home Assistant asks this phone on its own, every half
-    # hour. Set when the reporting shortcut is handed to it, because
-    # installing that shortcut is the whole of what the schedule
-    # needs — there is no second thing to set up.
-    auto: bool = False
 
     @property
     def trusted(self) -> bool:
@@ -129,7 +125,6 @@ class Device:
             reported_at=str(raw.get("reported_at", "")),
             refused=_notes(raw.get("refused")),
             trouble=_clean(raw.get("trouble"), MAX_TROUBLE),
-            auto=bool(raw.get("auto", False)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -142,25 +137,92 @@ class Question:
     prompt: str
     type: str = "Number"
     default: str | None = None
+    # The identifier this question had on the phone, if it came from
+    # one. An action carried through untouched may be reading the
+    # answer, and it knows it by that identifier.
+    origin: str = ""
+
+
+# The kinds of thing a step can be. A shortcut on a phone is not
+# only Home Assistant actions, and the ones this end cannot write
+# are carried through as they came rather than refused.
+CALL = "call"
+PHONE_KINDS = ("speak", "text", "wait", "notify")
+KEEP = "keep"
+KINDS = (CALL,) + PHONE_KINDS + (KEEP,)
+
+# How long a piece of spoken or written text in one of those may be,
+# and how big an action carried through untouched may get.
+MAX_WORDS = 1000
+MAX_KEPT = 8000
+
+# And all of them together, so that one recipe cannot become the
+# whole storage file.
+MAX_KEPT_TOTAL = 60000
+
+# The longest a shortcut may be told to wait. An hour is already
+# longer than iOS will keep one running.
+MAX_WAIT = 3600
+
+# What Apple's Speak Text accepts for how fast and how high the
+# voice is. One is the ordinary voice in both.
+MIN_SPEED, MAX_SPEED = 0.1, 4.0
+MIN_PITCH, MAX_PITCH = 0.5, 2.0
+
+# What each sort of step is allowed to carry. Anything else sent
+# under `data` is dropped rather than stored: the checks below bound
+# what is listed here, and a key nobody reads would be an unbounded
+# thing written to disk for no reason at all.
+SETTINGS: dict[str, tuple[str, ...]] = {
+    KEEP: ("plist",),
+    "text": ("text",),
+    "speak": ("text", "wait", "language", "voice", "rate", "pitch"),
+    "wait": ("seconds",),
+    "notify": ("title", "body", "sound"),
+}
+
+
+def _settings(kind: str, data: Any) -> dict[str, Any]:
+    """A step's settings, with only the keys its kind actually uses."""
+    if not isinstance(data, dict):
+        return {}
+    allowed = SETTINGS.get(kind, ())
+    return {key: data[key] for key in allowed if key in data}
 
 
 @dataclass
 class Step:
-    """One thing a shortcut does: an action and the data for it."""
+    """One thing a shortcut does.
 
-    action: str
+    A Home Assistant call, one of the iPhone's own actions this end
+    knows how to write, or one kept exactly as it came off the
+    phone. The last of those is what stops a shortcut being refused
+    for containing something ordinary.
+    """
+
+    action: str = ""
     payload: str = "{}"
     # What the Shortcuts app shows for this step before it has asked
     # Home Assistant: the action's own name, in the language of
     # whoever built it. Cosmetic, and never trusted for anything.
     label: str = ""
+    kind: str = CALL
+    data: dict[str, Any] = field(default_factory=dict)
+    # The identifier this action had on the phone, if it came from
+    # one, so that references between actions survive the round trip.
+    origin: str = ""
 
     @staticmethod
     def from_dict(raw: dict[str, Any]) -> "Step":
+        kind = str(raw.get("kind", CALL)) or CALL
+        kind = kind if kind in KINDS else CALL
         return Step(
             action=str(raw.get("action", "")),
             payload=str(raw.get("payload", "{}")),
             label=_clean(raw.get("label"), MAX_NAME),
+            kind=kind,
+            data=_settings(kind, raw.get("data")),
+            origin=str(raw.get("origin", ""))[:64],
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -205,6 +267,7 @@ class Definition:
                 type=str(q.get("type", "Number")),
                 default=(None if q.get("default") is None
                          else str(q.get("default"))),
+                origin=str(q.get("origin", ""))[:64],
             )
             for q in raw.get("questions", [])
             if isinstance(q, dict)
@@ -262,6 +325,63 @@ class Definition:
             raise InvalidDefinition(
                 f"A shortcut may run at most {MAX_STEPS} actions.")
         for number, step in enumerate(self.steps, start=1):
+            if step.kind == KEEP:
+                held = step.data.get("plist")
+                # Checked for size before being unpacked: a short
+                # string cannot unpack into something enormous, and
+                # the order matters more than the message does.
+                if not isinstance(held, str) or len(held) > MAX_KEPT:
+                    raise InvalidDefinition(
+                        f"Action {number} is not something this can "
+                        f"carry through, or is longer than {MAX_KEPT} "
+                        "characters.")
+                kept = carried(held)
+                if kept is None or not str(
+                        kept.get("WFWorkflowActionIdentifier", "")):
+                    raise InvalidDefinition(
+                        f"Action {number} came off a phone in a shape "
+                        "this cannot write back.")
+                continue
+
+            if step.kind in PHONE_KINDS:
+                for key in ("text", "title", "body", "voice", "language"):
+                    value = step.data.get(key)
+                    if value is not None and len(str(value)) > MAX_WORDS:
+                        raise InvalidDefinition(
+                            f"The {key} of action {number} is longer than "
+                            f"{MAX_WORDS} characters.")
+                if step.kind == "wait":
+                    try:
+                        seconds = float(step.data.get("seconds", 1))
+                    except (TypeError, ValueError):
+                        raise InvalidDefinition(
+                            f"Action {number} has to wait a number of "
+                            "seconds.") from None
+                    if not 0 <= seconds <= MAX_WAIT:
+                        raise InvalidDefinition(
+                            f"Action {number} may wait between 0 and "
+                            f"{MAX_WAIT} seconds.")
+                if step.kind == "speak":
+                    # Apple's own range. Outside it the phone ignores
+                    # the setting, and whoever typed 40 would be left
+                    # wondering why nothing sounded any different.
+                    for key, low, high in (("rate", MIN_SPEED, MAX_SPEED),
+                                           ("pitch", MIN_PITCH, MAX_PITCH)):
+                        said = step.data.get(key)
+                        if said in (None, ""):
+                            continue
+                        try:
+                            amount = float(said)
+                        except (TypeError, ValueError):
+                            raise InvalidDefinition(
+                                f"The {key} of action {number} has to be "
+                                "a number.") from None
+                        if not low <= amount <= high:
+                            raise InvalidDefinition(
+                                f"The {key} of action {number} has to be "
+                                f"between {low} and {high}.")
+                continue
+
             if not ACTION_PATTERN.match(step.action):
                 raise InvalidDefinition(
                     f"Action {number} must read 'domain.service', for "
@@ -272,6 +392,15 @@ class Definition:
                     f"The data of action {number} is longer than "
                     f"{MAX_PAYLOAD} characters."
                 )
+        altogether = sum(
+            len(str(step.data.get("plist", "")))
+            for step in self.steps if step.kind == KEEP)
+        if altogether > MAX_KEPT_TOTAL:
+            raise InvalidDefinition(
+                "Taken together, the actions carried through untouched "
+                f"are larger than this will keep ({MAX_KEPT_TOTAL} "
+                "characters).")
+
         if len(self.questions) > MAX_QUESTIONS:
             raise InvalidDefinition(
                 f"A shortcut may ask at most {MAX_QUESTIONS} questions.")
@@ -306,6 +435,11 @@ class Definition:
         # parses with the first, '{"n": "{h}"}' only with the second,
         # and both have to be allowed.
         for number, step in enumerate(self.steps, start=1):
+            if step.kind != CALL:
+                # Nothing here sends JSON. What they say out loud or
+                # write on screen is text, and a brace in it is a
+                # brace.
+                continue
             for replacement in ("0", '"x"'):
                 attempt = step.payload
                 for question in self.questions:
@@ -508,19 +642,6 @@ class ShortcutStore:
         else:
             device.refused.pop(title, None)
         await self._save()
-
-    async def set_auto(self, ident: str, auto: bool) -> None:
-        """Whether Home Assistant asks this phone on its own."""
-        device = self._record(ident)
-        if device.auto == auto:
-            return
-        device.auto = auto
-        await self._save()
-
-    def scheduled(self) -> list[str]:
-        """The phones that asked to be asked."""
-        return [one.id for one in self._devices.values()
-                if one.auto and one.trusted]
 
     async def mark_profile_sent(self, ident: str, name: str = "") -> None:
         self._record(ident, name).profile_at = _now()

@@ -247,6 +247,12 @@ const STYLE = `
   label.toggle { display: flex; align-items: center; gap: 8px;
           margin: 12px 0 0; cursor: pointer; }
   label.toggle input { width: auto; padding: 0; margin: 0; }
+  /* The instructions for making the phone report by itself: folded
+     away, because they are read once and then never again. */
+  details.advice { margin-top: 12px; }
+  details.advice summary { cursor: pointer; font-size: .9rem;
+          color: var(--secondary-text-color); }
+  details.advice p { margin: 8px 0 0; white-space: pre-wrap; }
   input, textarea, select { width: 100%; box-sizing: border-box; font: inherit;
           padding: 10px; border-radius: 8px; color: var(--primary-text-color);
           background: var(--secondary-background-color, #f5f5f5);
@@ -1073,8 +1079,21 @@ class IosShortcutsPanel extends HTMLElement {
     };
   }
 
-  _blankStep() {
+  _blankStep(kind = "call") {
     return {
+      // What sort of thing this is. "call" asks Home Assistant to do
+      // something; the rest are the iPhone's own actions, which run
+      // on the phone and never reach this end. "keep" is one this
+      // panel does not understand, carried through exactly as the
+      // phone sent it.
+      kind,
+      // The identifier this step had on the phone, when it came from
+      // there. Other actions may be reading it by that name.
+      origin: "",
+      // What a phone-side step is set to: the words, the seconds, the
+      // voice. Each kind uses its own keys.
+      data: {},
+      label: "",
       domain: "",
       service: "",
       entity: "",
@@ -1178,6 +1197,20 @@ class IosShortcutsPanel extends HTMLElement {
    *  be called that: the second becomes "position_2", asked and
    *  answered separately. */
   _composeStep(step, taken = new Set()) {
+    if (step.kind && step.kind !== "call") {
+      // The phone's own actions carry no service and no JSON: what
+      // they are set to is all in `data`, and the server writes the
+      // Shortcuts actions from that.
+      return {
+        kind: step.kind,
+        origin: step.origin || "",
+        data: { ...step.data },
+        label: step.label || "",
+        action: "",
+        payload: "{}",
+        questions: [],
+      };
+    }
     const action = step.domain && step.service
       ? `${step.domain}.${step.service}`
       : "";
@@ -1187,7 +1220,10 @@ class IosShortcutsPanel extends HTMLElement {
       ? this._actionName(step.domain, step.service)
       : "";
     if (step.manual) {
-      return { action, label, payload: step.payload, questions: [] };
+      return {
+        action, label, payload: step.payload, questions: [],
+        kind: "call", origin: step.origin || "", data: {},
+      };
     }
 
     const data = {};
@@ -1234,7 +1270,10 @@ class IosShortcutsPanel extends HTMLElement {
         return question.type === "Number" ? `{${name}}` : `"{${name}}"`;
       });
 
-    return { action, label, payload, questions };
+    return {
+      action, label, payload, questions,
+      kind: "call", origin: step.origin || "", data: {},
+    };
   }
 
   /** The whole recipe: every step, and every question behind them.
@@ -1252,6 +1291,9 @@ class IosShortcutsPanel extends HTMLElement {
     for (const step of draft.steps) {
       const built = this._composeStep(step, taken);
       steps.push({
+        kind: built.kind || "call",
+        origin: built.origin || "",
+        data: built.data || {},
         action: built.action, payload: built.payload, label: built.label,
       });
       questions.push(...built.questions);
@@ -1439,6 +1481,110 @@ class IosShortcutsPanel extends HTMLElement {
     return holder;
   }
 
+  /** What a step is called at the top of its card. */
+  _stepTitle(step) {
+    const words = this._words;
+    const chosen = this._hass?.services?.[step.domain]?.[step.service];
+    if (step.kind === "keep") {
+      return `${words.kind_keep} · ${step.label || ""}`.trim();
+    }
+    if (step.kind && step.kind !== "call") {
+      return words[`kind_${step.kind}`] || step.kind;
+    }
+    return chosen
+      ? `${this._domainName(step.domain)} · `
+        + this._actionName(step.domain, step.service)
+      : words.choose;
+  }
+
+  /** A step the iPhone runs by itself: say something, wait, show a
+   *  notification, or something this end has never heard of.
+   *
+   *  These never reach Home Assistant. They are here because a
+   *  shortcut is one thing somebody wrote, and having to leave the
+   *  panel for the phone to add a pause in the middle of it would
+   *  make this editor useless for anything real. */
+  _phoneCard(step) {
+    const words = this._words;
+    const holder = this._node("div");
+    const data = step.data || (step.data = {});
+    const set = (key, value) => { data[key] = value; };
+
+    if (step.kind === "keep") {
+      // Nothing to edit: this end does not know what the action is,
+      // so it is shown, kept, and left alone. Rewriting it is how
+      // half a shortcut goes missing on the next install.
+      holder.append(this._node("p", {
+        className: "muted", text: words.keep_about,
+      }));
+      if (step.label) holder.append(this._node("code", { text: step.label }));
+      return holder;
+    }
+
+    if (step.kind === "text" || step.kind === "speak") {
+      holder.append(this._field(
+        words.the_words, data.text || "", (value) => set("text", value),
+        { multiline: true, hint: words.words_hint }));
+    }
+
+    if (step.kind === "speak") {
+      // Left empty, the phone speaks in whatever it is set to, which
+      // is nearly always what somebody wants. Naming a language is
+      // for the one line in another tongue.
+      holder.append(this._field(
+        words.speak_language, data.language || "",
+        (value) => set("language", value.trim()),
+        { hint: words.speak_language_hint }));
+      holder.append(this._field(
+        words.speak_voice, data.voice || "",
+        (value) => set("voice", value.trim()),
+        { hint: words.speak_voice_hint }));
+      holder.append(this._field(
+        words.speak_rate, data.rate ?? "",
+        (value) => set("rate", value === "" ? "" : Number(value)),
+        { hint: words.speak_rate_hint }));
+      holder.append(this._field(
+        words.speak_pitch, data.pitch ?? "",
+        (value) => set("pitch", value === "" ? "" : Number(value)),
+        { hint: words.speak_pitch_hint }));
+
+      const waits = this._node("label", { className: "ask" });
+      const tick = this._node("input");
+      tick.type = "checkbox";
+      tick.checked = data.wait !== false;
+      tick.addEventListener("change", () => set("wait", tick.checked));
+      waits.append(tick);
+      waits.append(this._node("span", { text: words.speak_wait }));
+      holder.append(waits);
+    }
+
+    if (step.kind === "wait") {
+      holder.append(this._field(
+        words.how_long, data.seconds ?? 1,
+        (value) => set("seconds", Number(value)),
+        { hint: words.how_long_hint }));
+    }
+
+    if (step.kind === "notify") {
+      holder.append(this._field(
+        words.notify_title, data.title || "",
+        (value) => set("title", value)));
+      holder.append(this._field(
+        words.notify_body, data.body || "",
+        (value) => set("body", value), { multiline: true }));
+      const sounds = this._node("label", { className: "ask" });
+      const tick = this._node("input");
+      tick.type = "checkbox";
+      tick.checked = data.sound !== false;
+      tick.addEventListener("change", () => set("sound", tick.checked));
+      sounds.append(tick);
+      sounds.append(this._node("span", { text: words.notify_sound }));
+      holder.append(sounds);
+    }
+
+    return holder;
+  }
+
   /** One action in the list: what it is, what to point it at, what to
    *  set, and the way out to the JSON underneath. */
   _actionCard(draft, step, index) {
@@ -1450,10 +1596,7 @@ class IosShortcutsPanel extends HTMLElement {
     const chosen = services[step.domain]?.[step.service];
     head.append(this._node("div", {
       className: "action-title",
-      text: `${index + 1}. ` + (chosen
-        ? `${this._domainName(step.domain)} · `
-          + this._actionName(step.domain, step.service)
-        : words.choose),
+      text: `${index + 1}. ${this._stepTitle(step)}`,
     }));
 
     // Moving one up or down is how a list of things that happen in
@@ -1486,6 +1629,11 @@ class IosShortcutsPanel extends HTMLElement {
     }
     head.append(buttons);
     card.append(head);
+
+    if (step.kind && step.kind !== "call") {
+      card.append(this._phoneCard(step));
+      return card;
+    }
 
     // Both lists are sorted on what is shown, not on the identifier
     // underneath: "Volet roulant" belongs under V, whatever `cover`
@@ -1586,7 +1734,12 @@ class IosShortcutsPanel extends HTMLElement {
     draft.steps.forEach((step, index) => {
       list.append(this._actionCard(draft, step, index));
     });
-    list.append(this._node("button", {
+    // One button per sort of step. The phone's own actions are here
+    // rather than behind a menu because a shortcut that only ever
+    // calls Home Assistant is not a shortcut anybody writes: it says
+    // something, it waits, then it asks the house to do a thing.
+    const adding = this._node("div", { className: "row" });
+    adding.append(this._node("button", {
       className: "quiet",
       text: words.add_action,
       onClick: () => {
@@ -1594,6 +1747,17 @@ class IosShortcutsPanel extends HTMLElement {
         this._render();
       },
     }));
+    for (const kind of ["text", "speak", "wait", "notify"]) {
+      adding.append(this._node("button", {
+        className: "quiet",
+        text: words[`add_${kind}`],
+        onClick: () => {
+          draft.steps.push(this._blankStep(kind));
+          this._render();
+        },
+      }));
+    }
+    list.append(adding);
     this._step(flow, 2, words.step_actions, list);
 
     // 3 — the questions, which only need editing when a payload has
@@ -1628,11 +1792,22 @@ class IosShortcutsPanel extends HTMLElement {
       id: item.id,
       name: item.name || "",
       steps: listed.map((one) => {
+        const kind = one.kind || "call";
+        if (kind !== "call") {
+          // Nothing to read back into pickers: what the phone does
+          // here is already in `data`, field for field.
+          return Object.assign(this._blankStep(kind), {
+            origin: one.origin || "",
+            label: one.label || "",
+            data: { ...(one.data || {}) },
+          });
+        }
         const [domain = "", service = ""] =
           String(one.action || "").split(".");
         return Object.assign(this._blankStep(), {
           domain,
           service,
+          origin: one.origin || "",
           advanced: true,
           manual: true,
           payload: one.payload ?? "{}",
@@ -1685,6 +1860,24 @@ class IosShortcutsPanel extends HTMLElement {
    *  list of what a phone is actually carrying. A shortcut on the
    *  phone is not a different kind of thing from the recipe behind
    *  it, and offering less there would be the whole complaint. */
+  /** One line summarising a step, for the list of recipes. */
+  _stepLine(step) {
+    const words = this._words;
+    const data = step.data || {};
+    const kind = step.kind || "call";
+    const shorten = (words_) => {
+      const said = String(words_ || "").replace(/\s+/g, " ").trim();
+      return said.length > 40 ? `${said.slice(0, 39)}…` : said;
+    };
+    if (kind === "call") return step.action || "";
+    if (kind === "keep") return `${words.kind_keep} · ${step.label || ""}`;
+    if (kind === "wait") return `${words.kind_wait} · ${data.seconds ?? ""}s`;
+    if (kind === "notify") {
+      return `${words.kind_notify} · ${shorten(data.title || data.body)}`;
+    }
+    return `${words[`kind_${kind}`] || kind} · ${shorten(data.text)}`;
+  }
+
   _itemRow(item, label = "") {
     const words = this._words;
     const row = this._node("div", { className: "item" });
@@ -1692,10 +1885,12 @@ class IosShortcutsPanel extends HTMLElement {
     const left = this._node("div");
     left.append(this._node("div", { text: item.name }));
     // Every action it runs, in order: a shortcut is a list now, and
-    // showing only the first would hide most of what it does.
+    // showing only the first would hide most of what it does. The
+    // phone's own actions are in that list too — a pause or a
+    // spoken line is part of what the thing does.
     for (const step of (item.steps?.length
       ? item.steps : [{ action: item.action }])) {
-      left.append(this._node("code", { text: step.action }));
+      left.append(this._node("code", { text: this._stepLine(step) }));
     }
     head.append(left);
 
@@ -1797,32 +1992,29 @@ class IosShortcutsPanel extends HTMLElement {
 
     card.append(row);
     card.append(holder);
-    if (phone) card.append(this._autoLine(phone));
+    if (phone) card.append(this._howToAutomate());
     if (this._nudged) {
       card.append(this._node("p", { className: "muted", text: this._nudged }));
     }
     return card;
   }
 
-  /** The half-hourly ask, and the way to stop it.
+  /** How to have the phone report by itself, written out here too.
    *
-   *  It switches itself on when the phone takes the shortcut, because
-   *  that is the only thing it needs. Somebody who would rather not
-   *  be asked turns it off here and nothing else changes. */
-  _autoLine(phone) {
-    const line = this._node("label", { className: "muted toggle" });
-    const box = this._node("input");
-    box.type = "checkbox";
-    box.checked = !!phone.auto;
-    box.addEventListener("change", () => this._try(async () => {
-      await this._hass.callApi(
-        "PUT", `ios_shortcuts/devices/${encodeURIComponent(phone.id)}`,
-        { auto: box.checked });
-      await this._refresh();
-    }));
-    line.append(box);
-    line.append(this._node("span", { text: this._words.auto_every }));
-    return line;
+   *  Apple does not let an automation be installed: only a shortcut
+   *  can be handed over, and the automation that runs it has to be
+   *  made on the phone by the person holding it. The same words are
+   *  the first thing inside the shortcut; they are here as well so
+   *  that somebody setting this up at a desk can read them without
+   *  having to open the phone first. */
+  _howToAutomate() {
+    const words = this._words;
+    const box = this._node("details", { className: "advice" });
+    box.append(this._node("summary", { text: words.automate_title }));
+    for (const line of String(words.automate_how).split("\n\n")) {
+      box.append(this._node("p", { className: "muted", text: line }));
+    }
+    return box;
   }
 
   /** The ones on the phone that could not be made into recipes.

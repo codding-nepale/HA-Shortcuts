@@ -20,6 +20,7 @@ fills that slot. That is what `token_text` builds.
 
 from __future__ import annotations
 
+import base64
 import plistlib
 import uuid
 from dataclasses import dataclass, field
@@ -142,6 +143,29 @@ def action_output(identifier: str, output: str) -> dict[str, Any]:
         },
         "WFSerializationType": "WFTextTokenAttachment",
     }
+
+
+def sealed(action: dict[str, Any]) -> str:
+    """An action this end does not understand, packed for storage.
+
+    It is kept as its own property list, base64-encoded, rather than
+    as a structure: a shortcut may hold an image or a date, and those
+    are not JSON. Storing the structure meant an ordinary shortcut
+    with a photo in it could not be written down at all.
+    """
+    return base64.b64encode(
+        plistlib.dumps(action, fmt=plistlib.FMT_BINARY)).decode("ascii")
+
+
+def carried(held: Any) -> dict[str, Any] | None:
+    """That action again, or nothing if what was stored is not one."""
+    if not isinstance(held, str) or not held:
+        return None
+    try:
+        action = plistlib.loads(base64.b64decode(held, validate=True))
+    except Exception:  # noqa: BLE001 - anything unreadable is nothing
+        return None
+    return action if isinstance(action, dict) else None
 
 
 def app_entity(identifier: str, title: str, subtitle: str = "") -> dict[str, Any]:
@@ -334,6 +358,10 @@ class Question:
     # expected; "Text" accepts anything.
     input_type: str = "Number"
     default: str | None = None
+    # The identifier this question had on the phone, if it came from
+    # one. Kept so that an action carried through untouched, which
+    # may well be reading this answer, still finds it.
+    origin: str = ""
 
     def action(self, identifier: str) -> dict[str, Any]:
         parameters: dict[str, Any] = {
@@ -349,20 +377,44 @@ class Question:
         }
 
 
+# What a step is. A shortcut on a phone is not only Home Assistant
+# actions: it says things out loud, waits, puts a notification up.
+# Refusing those made this end useless for most of what people
+# actually build, so they are written here too — and anything beyond
+# them is carried through exactly as it came, rather than dropped.
+CALL = "call"
+SPEAK = "speak"
+TEXT = "text"
+WAIT = "wait"
+NOTIFY = "notify"
+KEEP = "keep"
+
+
 @dataclass
 class Step:
     """One thing the shortcut does.
 
-    `action` is "domain.service", as in Home Assistant's developer
-    tools. `payload` is the JSON sent with it, where `{name}` is
-    replaced by the answer to the question of that name.
+    For a `call`, `action` is "domain.service" as in Home Assistant's
+    developer tools, and `payload` the JSON sent with it, where
+    `{name}` is replaced by the answer to the question of that name.
+
+    The other kinds are the iPhone's own actions. `data` holds what
+    each needs, and for `keep` it holds the action exactly as it came
+    off the phone — written back out untouched, because this end
+    understanding an action is not a condition of keeping it.
     """
 
-    action: str
+    action: str = ""
     payload: str = "{}"
     # What the Shortcuts editor shows for it before the app has been
     # asked. Empty means the action's own name.
     label: str = ""
+    kind: str = CALL
+    data: dict[str, Any] = field(default_factory=dict)
+    # The identifier this action had on the phone, when it came from
+    # one. Reusing it is what keeps a later action's reference to
+    # this one's output pointing at the same place.
+    origin: str = ""
 
 
 @dataclass
@@ -407,6 +459,107 @@ class Shortcut:
             parts.append((ids[name], "Provided Input"))
         return token_text(parts)
 
+    def _words_value(self, words: str,
+                     ids: dict[str, str]) -> dict[str, Any]:
+        """A piece of text with the answers slotted into it.
+
+        The same `{name}` as a payload uses, so that what Siri was
+        told can be said back out loud or written into a
+        notification without anybody learning a second notation.
+        """
+        return self._payload_value(words, ids)
+
+    def _phone_actions(self, step: Step,
+                       ids: dict[str, str]) -> list[dict[str, Any]]:
+        """The iPhone's own actions, as this end writes them."""
+        data = step.data or {}
+        identifier = step.origin or str(uuid.uuid4())
+
+        if step.kind == KEEP:
+            # Exactly as it came. Rewriting an action this end does
+            # not understand is how half a shortcut goes missing.
+            kept = carried(data.get("plist"))
+            return [kept] if kept else []
+
+        if step.kind == TEXT:
+            return [{
+                "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                "WFWorkflowActionParameters": {
+                    "WFTextActionText": self._words_value(
+                        str(data.get("text", "")), ids),
+                    "UUID": identifier,
+                },
+            }]
+
+        if step.kind == SPEAK:
+            # Apple's Speak Text takes the words as its input rather
+            # than as a parameter of its own, so the words are an
+            # action in their own right, immediately before it.
+            said = str(uuid.uuid4())
+            spoken: dict[str, Any] = {
+                "UUID": identifier,
+                "WFInput": action_output(said, "Text"),
+                "WFSpeakTextWait": bool(data.get("wait", True)),
+            }
+            language = str(data.get("language", "") or "")
+            if language:
+                spoken["WFSpeakTextLanguage"] = language
+            voice = str(data.get("voice", "") or "")
+            if voice:
+                spoken["WFSpeakTextVoice"] = voice
+            for key, name in (("rate", "WFSpeakTextRate"),
+                              ("pitch", "WFSpeakTextPitch")):
+                if data.get(key) not in (None, ""):
+                    try:
+                        spoken[name] = float(data[key])
+                    except (TypeError, ValueError):
+                        pass
+            return [
+                {
+                    "WFWorkflowActionIdentifier":
+                        "is.workflow.actions.gettext",
+                    "WFWorkflowActionParameters": {
+                        "WFTextActionText": self._words_value(
+                            str(data.get("text", "")), ids),
+                        "UUID": said,
+                    },
+                },
+                {
+                    "WFWorkflowActionIdentifier":
+                        "is.workflow.actions.speaktext",
+                    "WFWorkflowActionParameters": spoken,
+                },
+            ]
+
+        if step.kind == WAIT:
+            try:
+                seconds: float = float(data.get("seconds", 1))
+            except (TypeError, ValueError):
+                seconds = 1.0
+            return [{
+                "WFWorkflowActionIdentifier": "is.workflow.actions.delay",
+                "WFWorkflowActionParameters": {
+                    "WFDelayTime": seconds,
+                    "UUID": identifier,
+                },
+            }]
+
+        if step.kind == NOTIFY:
+            return [{
+                "WFWorkflowActionIdentifier":
+                    "is.workflow.actions.notification",
+                "WFWorkflowActionParameters": {
+                    "WFNotificationActionTitle": self._words_value(
+                        str(data.get("title", "")), ids),
+                    "WFNotificationActionBody": self._words_value(
+                        str(data.get("body", "")), ids),
+                    "WFNotificationActionSound": bool(data.get("sound", True)),
+                    "UUID": identifier,
+                },
+            }]
+
+        return []
+
     def actions(self) -> list[dict[str, Any]]:
         built: list[dict[str, Any]] = []
         ids: dict[str, str] = {}
@@ -414,14 +567,20 @@ class Shortcut:
         # Every question first, so that one answer can serve several
         # steps and Siri asks for it once rather than once per action.
         for question in self.questions:
-            identifier = str(uuid.uuid4())
+            # The identifier it had on the phone, when it had one:
+            # an action carried through untouched may be reading this
+            # answer, and it names it by that identifier.
+            identifier = question.origin or str(uuid.uuid4())
             ids[question.name] = identifier
             built.append(question.action(identifier))
 
         server = self.server or SERVER_ID
         called = self.server_name or HA_APP_NAME
         for step in self.steps:
-            built.append(app_intent(PERFORM_ACTION, {
+            if step.kind != CALL:
+                built.extend(self._phone_actions(step, ids))
+                continue
+            parameters: dict[str, Any] = {
                 "server": app_entity(server, called),
                 # The action is a thing the app owns, not a string:
                 # "<server>::<domain>.<service>" is the identifier it
@@ -431,7 +590,10 @@ class Shortcut:
                     f"{server}::{step.action}", step.label or step.action,
                     step.action),
                 "payload": self._payload_value(step.payload, ids),
-            }))
+            }
+            if step.origin:
+                parameters["UUID"] = step.origin
+            built.append(app_intent(PERFORM_ACTION, parameters))
 
         if self.show_result:
             # The slot carries the previous action's result, which is
@@ -492,6 +654,234 @@ def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
 FIRE_EVENT = "FireEventIntent"
 
 
+# What the shortcut says at the top of itself, in the Shortcuts
+# editor. An automation cannot be installed: Apple lets a shortcut be
+# shared and an automation never, so the one part nobody can do for
+# anybody is written down where the person who has to do it is
+# already looking. It is Apple's own suggested way round this.
+#
+# In the server's language, because the person reading it is the one
+# who set that language — the menu names stay in English only where
+# iOS itself may well show them in another, and the arrows carry the
+# path either way.
+HOW_TO_AUTOMATE = {
+    "en": ("To have this run on its own, make an automation for it. "
+           "Apple does not let one be installed, so this is the one "
+           "part that has to be tapped in by hand, once:\n\n"
+           "Shortcuts \u2192 Automation \u2192 + \u2192 Time of Day "
+           "\u2192 pick a time, Daily \u2192 Run Immediately, and turn "
+           "Notify When Run off \u2192 Next \u2192 New Blank Automation "
+           "\u2192 add Run Shortcut and choose this one.\n\n"
+           "Home Assistant then has the list as of this morning "
+           "without anybody opening anything."),
+    "fr": ("Pour que ceci se lance tout seul, faites-en une "
+           "automatisation. Apple ne permet pas d'en installer une : "
+           "c'est la seule partie \u00e0 saisir \u00e0 la main, une "
+           "fois :\n\n"
+           "Raccourcis \u2192 Automatisation \u2192 + \u2192 Heure de "
+           "la journ\u00e9e \u2192 choisissez une heure, Chaque jour "
+           "\u2192 Ex\u00e9cuter imm\u00e9diatement, et d\u00e9sactivez "
+           "Avertir \u00e0 l'ex\u00e9cution \u2192 Suivant \u2192 "
+           "Nouvelle automatisation vide \u2192 ajoutez Ex\u00e9cuter "
+           "le raccourci et choisissez celui-ci.\n\n"
+           "Home Assistant a alors la liste du matin m\u00eame sans "
+           "que personne n'ouvre quoi que ce soit."),
+    "de": ("Damit dies von allein l\u00e4uft, machen Sie eine "
+           "Automation daraus. Apple l\u00e4sst keine installieren, "
+           "das ist der eine Teil, der einmal von Hand eingetippt "
+           "werden muss:\n\n"
+           "Kurzbefehle \u2192 Automation \u2192 + \u2192 Tageszeit "
+           "\u2192 Zeit w\u00e4hlen, T\u00e4glich \u2192 Sofort "
+           "ausf\u00fchren, und Bei Ausf\u00fchrung mitteilen "
+           "ausschalten \u2192 Weiter \u2192 Neue leere Automation "
+           "\u2192 Kurzbefehl ausf\u00fchren hinzuf\u00fcgen und diesen "
+           "w\u00e4hlen.\n\n"
+           "Home Assistant hat die Liste dann vom selben Morgen, ohne "
+           "dass jemand etwas \u00f6ffnet."),
+    "es": ("Para que esto se ejecute solo, haz una automatizaci\u00f3n. "
+           "Apple no deja instalar ninguna: es la \u00fanica parte que "
+           "hay que teclear a mano, una vez:\n\n"
+           "Atajos \u2192 Automatizaci\u00f3n \u2192 + \u2192 Hora del "
+           "d\u00eda \u2192 elige una hora, Diariamente \u2192 Ejecutar "
+           "inmediatamente, y desactiva Notificar al ejecutar \u2192 "
+           "Siguiente \u2192 Nueva automatizaci\u00f3n vac\u00eda "
+           "\u2192 a\u00f1ade Ejecutar atajo y elige este.\n\n"
+           "Home Assistant tendr\u00e1 la lista de esa misma "
+           "ma\u00f1ana sin que nadie abra nada."),
+    "it": ("Perch\u00e9 parta da solo, fanne un'automazione. Apple non "
+           "permette di installarne una: \u00e8 l'unica parte da "
+           "digitare a mano, una volta:\n\n"
+           "Comandi rapidi \u2192 Automazione \u2192 + \u2192 Ora del "
+           "giorno \u2192 scegli un'ora, Ogni giorno \u2192 Esegui "
+           "subito, e disattiva Avvisa all'esecuzione \u2192 Avanti "
+           "\u2192 Nuova automazione vuota \u2192 aggiungi Esegui "
+           "comando rapido e scegli questo.\n\n"
+           "Home Assistant avr\u00e0 cos\u00ec l'elenco della mattina "
+           "stessa senza che nessuno apra niente."),
+    "nl": ("Maak er een automatisering van om dit vanzelf te laten "
+           "draaien. Apple laat er geen installeren: dit is het enige "
+           "dat \u00e9\u00e9n keer met de hand moet:\n\n"
+           "Opdrachten \u2192 Automatisering \u2192 + \u2192 Tijdstip "
+           "\u2192 kies een tijd, Dagelijks \u2192 Voer direct uit, en "
+           "zet Meld bij uitvoering uit \u2192 Volgende \u2192 Nieuwe "
+           "lege automatisering \u2192 voeg Voer opdracht uit toe en "
+           "kies deze.\n\n"
+           "Home Assistant heeft de lijst dan van dezelfde ochtend, "
+           "zonder dat iemand iets opent."),
+    "pt": ("Para isto correr sozinho, fa\u00e7a uma automa\u00e7\u00e3o. "
+           "A Apple n\u00e3o deixa instalar nenhuma: \u00e9 a \u00fanica "
+           "parte a escrever \u00e0 m\u00e3o, uma vez:\n\n"
+           "Atalhos \u2192 Automa\u00e7\u00e3o \u2192 + \u2192 Hora do "
+           "dia \u2192 escolha uma hora, Diariamente \u2192 Executar "
+           "imediatamente, e desligue Notificar ao executar \u2192 "
+           "Seguinte \u2192 Nova automa\u00e7\u00e3o vazia \u2192 "
+           "adicione Executar atalho e escolha este.\n\n"
+           "O Home Assistant fica com a lista dessa mesma manh\u00e3 "
+           "sem ningu\u00e9m abrir nada."),
+    "pl": ("\u017beby uruchamia\u0142 si\u0119 sam, zr\u00f3b z tego "
+           "automatyzacj\u0119. Apple nie pozwala jej zainstalowa\u0107 "
+           "\u2014 to jedyna cz\u0119\u015b\u0107 do wyklikania "
+           "r\u0119cznie, raz:\n\n"
+           "Skr\u00f3ty \u2192 Automatyzacja \u2192 + \u2192 Pora dnia "
+           "\u2192 wybierz godzin\u0119, Codziennie \u2192 Uruchom od "
+           "razu, i wy\u0142\u0105cz Powiadom po uruchomieniu \u2192 "
+           "Dalej \u2192 Nowa pusta automatyzacja \u2192 dodaj Uruchom "
+           "skr\u00f3t i wybierz ten.\n\n"
+           "Home Assistant ma wtedy list\u0119 z tego samego ranka, "
+           "bez otwierania czegokolwiek."),
+    "cs": ("Aby se spou\u0161t\u011bl s\u00e1m, ud\u011blejte z toho "
+           "automatizaci. Apple \u017e\u00e1dnou nainstalovat "
+           "nenech\u00e1 \u2014 tohle je jedin\u00e1 \u010d\u00e1st, "
+           "kterou je t\u0159eba jednou naklikat:\n\n"
+           "Zkratky \u2192 Automatizace \u2192 + \u2192 Denn\u00ed doba "
+           "\u2192 vyberte \u010das, Denn\u011b \u2192 Spustit ihned, a "
+           "vypn\u011bte Upozornit p\u0159i spu\u0161t\u011bn\u00ed "
+           "\u2192 Dal\u0161\u00ed \u2192 Nov\u00e1 pr\u00e1zdn\u00e1 "
+           "automatizace \u2192 p\u0159idejte Spustit zkratku a vyberte "
+           "tuto.\n\n"
+           "Home Assistant pak m\u00e1 seznam z t\u00e9ho\u017e "
+           "r\u00e1na, ani\u017e by kdokoli n\u011bco otev\u0159el."),
+    "sk": ("Aby sa spú\u0161\u0165al s\u00e1m, urobte z toho "
+           "automatiz\u00e1ciu. Apple \u017eiadnu nain\u0161talova\u0165 "
+           "nenech\u00e1 \u2014 toto je jedin\u00e1 \u010das\u0165, "
+           "ktor\u00fa treba raz naklika\u0165:\n\n"
+           "Skratky \u2192 Automatiz\u00e1cia \u2192 + \u2192 "
+           "Den\u006en\u00fd \u010das \u2192 vyberte \u010das, Denne "
+           "\u2192 Spusti\u0165 ihne\u010f, a vypnite Upozorni\u0165 "
+           "pri spusten\u00ed \u2192 \u010ealej \u2192 Nov\u00e1 "
+           "pr\u00e1zdna automatiz\u00e1cia \u2192 pridajte "
+           "Spusti\u0165 skratku a vyberte t\u00fato.\n\n"
+           "Home Assistant tak m\u00e1 zoznam z toho ist\u00e9ho "
+           "r\u00e1na bez toho, aby niekto nie\u010do otv\u00e1ral."),
+    "da": ("Lav en automatisering, s\u00e5 denne k\u00f8rer af sig "
+           "selv. Apple lader ingen installere \u2014 det er den ene "
+           "del, der skal trykkes ind i h\u00e5nden, \u00e9n gang:\n\n"
+           "Genveje \u2192 Automatisering \u2192 + \u2192 Tidspunkt "
+           "\u2192 v\u00e6lg et tidspunkt, Dagligt \u2192 K\u00f8r "
+           "straks, og sl\u00e5 Giv besked ved k\u00f8rsel fra \u2192 "
+           "N\u00e6ste \u2192 Ny tom automatisering \u2192 tilf\u00f8j "
+           "K\u00f8r genvej og v\u00e6lg denne.\n\n"
+           "S\u00e5 har Home Assistant listen fra samme morgen, uden "
+           "at nogen \u00e5bner noget."),
+    "nb": ("Lag en automasjon, s\u00e5 kj\u00f8rer denne av seg selv. "
+           "Apple lar ingen installeres \u2014 det er den ene delen "
+           "som m\u00e5 trykkes inn for h\u00e5nd, \u00e9n gang:\n\n"
+           "Snarveier \u2192 Automasjon \u2192 + \u2192 Tidspunkt "
+           "\u2192 velg et tidspunkt, Daglig \u2192 Kj\u00f8r "
+           "umiddelbart, og sl\u00e5 av Varsle ved kj\u00f8ring \u2192 "
+           "Neste \u2192 Ny tom automasjon \u2192 legg til Kj\u00f8r "
+           "snarvei og velg denne.\n\n"
+           "Da har Home Assistant lista fra samme morgen, uten at noen "
+           "\u00e5pner noe."),
+    "sv": ("G\u00f6r en automation, s\u00e5 k\u00f6rs den h\u00e4r av "
+           "sig sj\u00e4lv. Apple l\u00e5ter ingen installeras \u2014 "
+           "det \u00e4r den enda delen som m\u00e5ste knappas in "
+           "f\u00f6r hand, en g\u00e5ng:\n\n"
+           "Genv\u00e4gar \u2192 Automation \u2192 + \u2192 Tid "
+           "p\u00e5 dagen \u2192 v\u00e4lj en tid, Dagligen \u2192 "
+           "K\u00f6r direkt, och st\u00e4ng av Avisera vid k\u00f6rning "
+           "\u2192 N\u00e4sta \u2192 Ny tom automation \u2192 "
+           "l\u00e4gg till K\u00f6r genv\u00e4g och v\u00e4lj den "
+           "h\u00e4r.\n\n"
+           "D\u00e5 har Home Assistant listan fr\u00e5n samma morgon, "
+           "utan att n\u00e5gon \u00f6ppnar n\u00e5got."),
+    "ru": ("\u0427\u0442\u043e\u0431\u044b \u044d\u0442\u043e "
+           "\u0437\u0430\u043f\u0443\u0441\u043a\u0430\u043b\u043e\u0441"
+           "\u044c \u0441\u0430\u043c\u043e, \u0441\u0434\u0435\u043b"
+           "\u0430\u0439\u0442\u0435 \u0430\u0432\u0442\u043e\u043c"
+           "\u0430\u0442\u0438\u0437\u0430\u0446\u0438\u044e. Apple "
+           "\u043d\u0435 \u0434\u0430\u0451\u0442 \u0435\u0451 "
+           "\u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c "
+           "\u2014 \u044d\u0442\u043e \u0435\u0434\u0438\u043d\u0441"
+           "\u0442\u0432\u0435\u043d\u043d\u043e\u0435, \u0447\u0442"
+           "\u043e \u043d\u0430\u0434\u043e \u043e\u0434\u0438\u043d "
+           "\u0440\u0430\u0437 \u0441\u0434\u0435\u043b\u0430\u0442"
+           "\u044c \u0440\u0443\u043a\u0430\u043c\u0438:\n\n"
+           "\u041a\u043e\u043c\u0430\u043d\u0434\u044b \u2192 \u0410"
+           "\u0432\u0442\u043e\u043c\u0430\u0442\u0438\u0437\u0430"
+           "\u0446\u0438\u044f \u2192 + \u2192 \u0412\u0440\u0435\u043c"
+           "\u044f \u0441\u0443\u0442\u043e\u043a \u2192 \u0432\u044b"
+           "\u0431\u0435\u0440\u0438\u0442\u0435 \u0432\u0440\u0435"
+           "\u043c\u044f, \u0415\u0436\u0435\u0434\u043d\u0435\u0432"
+           "\u043d\u043e \u2192 \u0417\u0430\u043f\u0443\u0441\u043a"
+           "\u0430\u0442\u044c \u0441\u0440\u0430\u0437\u0443, "
+           "\u0438 \u0432\u044b\u043a\u043b\u044e\u0447\u0438\u0442"
+           "\u0435 \u0443\u0432\u0435\u0434\u043e\u043c\u043b\u0435"
+           "\u043d\u0438\u0435 \u043e \u0437\u0430\u043f\u0443\u0441"
+           "\u043a\u0435 \u2192 \u0414\u0430\u043b\u0435\u0435 \u2192 "
+           "\u041d\u043e\u0432\u0430\u044f \u043f\u0443\u0441\u0442"
+           "\u0430\u044f \u0430\u0432\u0442\u043e\u043c\u0430\u0442"
+           "\u0438\u0437\u0430\u0446\u0438\u044f \u2192 \u0434\u043e"
+           "\u0431\u0430\u0432\u044c\u0442\u0435 \u00ab\u0417\u0430"
+           "\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u043a\u043e"
+           "\u043c\u0430\u043d\u0434\u0443\u00bb \u0438 \u0432\u044b"
+           "\u0431\u0435\u0440\u0438\u0442\u0435 \u044d\u0442\u0443.\n\n"
+           "\u0422\u043e\u0433\u0434\u0430 \u0443 Home Assistant "
+           "\u0441\u043f\u0438\u0441\u043e\u043a \u0441 \u0442\u043e"
+           "\u0433\u043e \u0436\u0435 \u0443\u0442\u0440\u0430, "
+           "\u0438 \u043d\u0438\u043a\u043e\u043c\u0443 \u043d\u0438"
+           "\u0447\u0435\u0433\u043e \u043d\u0435 \u043d\u0430\u0434"
+           "\u043e \u043e\u0442\u043a\u0440\u044b\u0432\u0430\u0442"
+           "\u044c."),
+    "zh-Hans": ("\u8981\u8ba9\u5b83\u81ea\u5df1\u8dd1\uff0c\u7ed9\u5b83"
+                "\u505a\u4e00\u4e2a\u81ea\u52a8\u5316\u3002\u82f9\u679c"
+                "\u4e0d\u5141\u8bb8\u5b89\u88c5\u81ea\u52a8\u5316\uff0c"
+                "\u8fd9\u662f\u552f\u4e00\u9700\u8981\u624b\u52a8\u70b9"
+                "\u4e00\u6b21\u7684\u5730\u65b9\uff1a\n\n"
+                "\u5feb\u6377\u6307\u4ee4 \u2192 \u81ea\u52a8\u5316 "
+                "\u2192 + \u2192 \u6bcf\u65e5\u65f6\u95f4 \u2192 "
+                "\u9009\u4e00\u4e2a\u65f6\u95f4\uff0c\u6bcf\u5929 "
+                "\u2192 \u7acb\u5373\u8fd0\u884c\uff0c\u5e76\u5173"
+                "\u6389\u201c\u8fd0\u884c\u65f6\u901a\u77e5\u201d "
+                "\u2192 \u4e0b\u4e00\u6b65 \u2192 \u65b0\u5efa\u7a7a"
+                "\u767d\u81ea\u52a8\u5316 \u2192 \u6dfb\u52a0\u201c"
+                "\u8fd0\u884c\u5feb\u6377\u6307\u4ee4\u201d\u5e76"
+                "\u9009\u4e2d\u5b83\u3002\n\n"
+                "\u8fd9\u6837 Home Assistant \u5c31\u80fd\u62ff\u5230"
+                "\u5f53\u5929\u65e9\u4e0a\u7684\u6e05\u5355\uff0c"
+                "\u8c01\u90fd\u4e0d\u7528\u6253\u5f00\u4ec0\u4e48\u3002"),
+}
+
+
+def advice_for(language: str | None) -> str:
+    """The automation instructions, in the server's language."""
+    spoken = language or "en"
+    return (HOW_TO_AUTOMATE.get(spoken)
+            or HOW_TO_AUTOMATE.get(spoken.split("-")[0])
+            or HOW_TO_AUTOMATE["en"])
+
+
+def _note(words: str, identifier: str) -> dict[str, Any]:
+    """A comment: it does nothing, and is read by whoever opens this."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.comment",
+        "WFWorkflowActionParameters": {
+            "WFCommentActionText": words,
+            "UUID": identifier,
+        },
+    }
+
+
 def _blank(identifier: str) -> dict[str, Any]:
     """An empty piece of text, to start a tally from."""
     return {
@@ -540,7 +930,7 @@ SOURCE = "shortcut source"
 
 
 def inventory(event: str, carries: str, device: str,
-              called: str = "") -> list[dict[str, Any]]:
+              called: str = "", language: str = "") -> list[dict[str, Any]]:
     """The one shortcut: it hands every Home Assistant shortcut over.
 
     iOS offers nobody a list of the shortcuts installed on a device —
@@ -564,6 +954,7 @@ def inventory(event: str, carries: str, device: str,
     looked like enough and was not: the first build left those inputs
     unset, and the phone dutifully reported nothing at all.
     """
+    advice = str(uuid.uuid4())
     empty = str(uuid.uuid4())
     listed = str(uuid.uuid4())
     source = str(uuid.uuid4())
@@ -576,6 +967,10 @@ def inventory(event: str, carries: str, device: str,
     loop = str(uuid.uuid4())
     branch = str(uuid.uuid4())
     return [
+        # The first thing anybody sees on opening it: how to have the
+        # phone run this by itself, written in the language the
+        # server is set to rather than in English by default.
+        _note(advice_for(language), advice),
         # Start the tally empty. Nothing matching is a real answer,
         # and the last actions still have something to read.
         _blank(empty),

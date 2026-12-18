@@ -201,6 +201,32 @@ on a desktop rather than a desktop layout squeezed onto one.
 3. **Questions.** Only when a payload has been written by hand — the
    pickers write their own.
 
+### The phone's own actions
+
+A shortcut that only ever calls Home Assistant is not a shortcut
+anybody writes. Beside **Add an action** are four more, which run on
+the phone and never reach this end:
+
+| Button | What the phone does | Settings |
+| --- | --- | --- |
+| **Add text** | Holds a line of text for whatever comes next | the words |
+| **Add speech** | Says it out loud | the words, language, voice, speed, pitch, and whether to wait until it has finished |
+| **Add a pause** | Waits | seconds |
+| **Add a notification** | Puts a banner on the screen | title, message, sound |
+
+Language and voice left empty mean whatever the phone is set to,
+which is nearly always right; naming a language — `fr-FR`, `de-DE` —
+is for the one line in another tongue. `{question_name}` in any of
+those puts the answer in, the same as in a payload.
+
+Anything else an iPhone can do — and that is most of it — can still
+be in the shortcut: write that part on the phone. When the phone
+reports back, an action this end does not recognise is kept exactly
+as it arrived, shown in the list as *Kept as it is*, and written back
+untouched on the next install. Nothing is dropped for being
+unfamiliar, because a recipe that dropped an action would delete it
+from the phone.
+
 The questions are asked **once, at the start**, before any action runs.
 So one answer can feed several actions, and Siri holds a single
 conversation instead of one per action.
@@ -280,21 +306,29 @@ trigger:
     event_type: ios_shortcuts_inventory
 ```
 
-### It keeps asking by itself
+### Having it report by itself
 
-Installing that shortcut is the whole of the setup. From then on Home
-Assistant asks that phone **every half hour** on its own: no
-automation to write, no YAML to copy, nothing to switch on. The
-checkbox under the buttons is how you stop it.
+**Ask for a fresh report** asks the phone now. That means putting a
+notification on it whose tap opens the Shortcuts app on that one
+shortcut — nothing here runs anything on an iPhone, because nothing
+can. The panel then watches for the answer for about a minute before
+leaving it to arrive whenever it arrives.
 
-Asking means putting a notification on the phone whose tap opens the
-Shortcuts app on that one shortcut — nothing here runs anything on an
-iPhone, because nothing can. **Ask for a fresh report** does the same
-thing immediately, and the panel then watches for the answer for about
-a minute before leaving it to arrive whenever it arrives.
+To have it happen without anyone asking, make an automation **on the
+phone**. Apple does not let an automation be handed over the way a
+shortcut can: only the person holding the phone can create one. So
+the instructions are written where they are needed — as the first
+thing inside the reporting shortcut, and folded away under *Have the
+phone report by itself* in the panel. Both are in the language Home
+Assistant is set to, in all fifteen it speaks.
 
-For a different rhythm, turn the checkbox off and call the action
-yourself:
+In the Shortcuts app: **Automation** → **+** → **Time of Day** → pick
+a time and *Daily* → **Next** → **New Blank Automation** → **Run
+Shortcut**, and choose the reporting one. Turn **Run Immediately** on
+and **Notify When Run** off, or it will ask permission every morning.
+
+The other way round works too — call the action from Home Assistant
+on whatever rhythm you like:
 
 ```yaml
 alias: Ask the iPhone at seven
@@ -307,20 +341,18 @@ actions:
       device: 4f2c9a1be7304d6f8a2b1c9e5d730abc  # from Settings → Devices
 ```
 
-It can also be run by hand on the phone, by Siri, or from a personal
-automation there — *When I open Shortcuts*, say. iOS personal
-automations have no notion of "every thirty minutes"; Home Assistant
-does, which is why the schedule lives on this side.
+It can also be run by hand on the phone, or by Siri.
 
 ### What the sorting does
 
-A shortcut that comes back and reads cleanly becomes a recipe: a full
-row, with **Install**, **Edit** and **Remove**, like every other.
+A shortcut that comes back and reads becomes a recipe: a full row,
+with **Install**, **Edit** and **Remove**, like every other. Almost
+all of them do.
 
-The rest are named at the bottom of the page with the reason, because
-the shortcut on the phone has no way to report back what this end made
-of what it sent. A name disappears from there as soon as the shortcut
-is readable, or deleted from the phone.
+The few that do not are named at the bottom of the page with the
+reason, because the shortcut on the phone has no way to report back
+what this end made of what it sent. A name disappears from there as
+soon as the shortcut is readable, or deleted from the phone.
 
 Four rules worth stating plainly:
 
@@ -331,14 +363,17 @@ Four rules worth stating plainly:
   that phone's own business and is kept either way.
 - **An edit made here is not overwritten by the phone.** Every
   shortcut comes past on every report, so the copy on the phone would
-  otherwise replace yours within the half hour. Whichever was touched
+  otherwise replace yours the next time it ran. Whichever was touched
   last wins; the other is named rather than lost, and installing puts
   them back in step.
-- **What cannot be read back is refused, by name.** A shortcut that
-  does something other than call Home Assistant and ask for values —
-  an `if`, a notification, a web request — is turned away with the
-  action that stopped it. Keeping half of it would quietly delete the
-  other half the next time it was installed.
+- **No action is turned away for being unfamiliar.** Text, speech, a
+  pause and a notification are read into something you can edit here;
+  everything else an iPhone can do is kept exactly as it arrived and
+  written back untouched. Dropping an action this end did not
+  recognise would delete it from the phone on the next install, which
+  is a far worse answer than leaving it alone. What is still refused
+  is a file that is not a shortcut at all, one with no Home Assistant
+  action anywhere in it, and one longer than the caps below.
 - **Nothing is deleted from the phone.** *Remove* removes the recipe
   here. Installing an edited shortcut adds a second copy rather than
   replacing the first, which iOS names "Evening 2"; the old one is
@@ -367,8 +402,8 @@ one for the reporting shortcut above. All three are handy for sending
 to a phone by notification rather than reading a URL off a screen.
 
 A fourth, `ios_shortcuts.refresh`, returns nothing and sends the
-tap-to-report notification itself. The half-hourly ask uses it
-already; this is for a rhythm of your own.
+tap-to-report notification itself, which is what **Ask for a fresh
+report** does. This is for a rhythm of your own.
 
 The link-returning ones are useful with the companion app's
 notification action:
@@ -391,13 +426,13 @@ except where noted.
 | `GET` | `status` | Certificate state, identity state, the registered phones, which signer binary runs here |
 | `POST` | `status` | Records whether the certificate is trusted, for the whole house |
 | `GET` | `devices` | The Apple devices the companion app registered, with what is known about each |
-| `PUT` | `devices/{id}` | Sets whether that phone trusts the root, or whether it is asked every half hour; refuses an id that is not one of them |
+| `PUT` | `devices/{id}` | Sets whether that phone trusts the root; refuses an id that is not one of them |
 | `GET` | `definitions` | The stored recipes, each with its list of steps |
 | `POST` | `definitions` | Creates one |
 | `PUT` | `definitions/{id}` | Replaces one |
 | `DELETE` | `definitions/{id}` | Removes one |
 | `GET` | `preview/{id}` | The plist that would be sent, in the clear |
-| `GET` | `inventory?device={id}` | The one signed shortcut, and switching the half-hourly ask on |
+| `GET` | `inventory?device={id}` | The one signed reporting shortcut, with its instructions in the server's language |
 | `POST` | `refresh` | Notifies that phone, so a tap there runs the reporting shortcut |
 | `GET` | `file/{id}` | The signed `.shortcut` — reached by signed link |
 | `GET` | `install` | The page Safari opens, which fetches the profile — reached by signed link |
