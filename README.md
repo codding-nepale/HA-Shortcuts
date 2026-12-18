@@ -583,6 +583,10 @@ a shortcut this end refused that it should have kept, wording in a
 language you actually speak, and one of the phone's own actions whose
 settings are missing or wrong.
 
+This project is MIT licensed — see [LICENSE](LICENSE) — and what you
+send is taken under the same terms, so there is nothing to sign and
+nobody has to wonder what they gave away.
+
 ### Reporting something
 
 Say what Home Assistant and iOS you are on, what you did, and what
@@ -707,6 +711,7 @@ nobody can check.
 
 ## Credits and licences
 
+- This integration is **MIT licensed**: [LICENSE](LICENSE).
 - The signer is [shortcut-sign](https://github.com/0xilis/shortcut-sign)
   by Snoolie K / 0xilis, with libshortcutsign, libNeoAppleArchive, lzfse
   and libzbitmap — all MIT.
