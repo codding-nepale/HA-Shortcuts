@@ -333,8 +333,13 @@ trigger:
     event_type: ios_shortcuts_import
 ```
 
-Two limits worth stating plainly:
+Three limits worth stating plainly:
 
+- **Only an administrator's phone is listened to.** The recipe list is
+  shared, and installing one off it is done in good faith, so writing
+  to it is an administrator's doing wherever it arrives from — the
+  panel, or an event off a phone. A report of what is *on* a phone is
+  that phone's own business and is kept either way.
 - **What cannot be read back is refused, by name.** A shortcut that
   does something other than call Home Assistant and ask for values —
   an `if`, a notification, a web request — is turned away with the

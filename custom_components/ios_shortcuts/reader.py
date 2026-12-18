@@ -51,6 +51,9 @@ RANGE = re.compile(r"^\{\s*(\d+)\s*,\s*(\d+)\s*\}$")
 MAX_STEPS = 40
 MAX_QUESTIONS = 20
 
+# How much of an action's own name a refusal will quote back.
+MAX_SHOWN = 80
+
 
 class Unreadable(Exception):
     """This shortcut cannot be kept as a recipe, and why."""
@@ -164,10 +167,15 @@ def _service(entity: Any) -> tuple[str, str]:
 
 
 def _shown(identifier: str) -> str:
-    """An action's name, for a refusal somebody has to act on."""
+    """An action's name, for a refusal somebody has to act on.
+
+    It comes out of a file the phone sent, so it is kept printable
+    and short: this string ends up in a log line and in the panel,
+    and neither wants a page of escape codes.
+    """
     if identifier.startswith("is.workflow.actions."):
-        return identifier[len("is.workflow.actions."):]
-    return identifier
+        identifier = identifier[len("is.workflow.actions."):]
+    return "".join(c for c in identifier if c.isprintable())[:MAX_SHOWN]
 
 
 def read(source: bytes) -> dict[str, Any]:

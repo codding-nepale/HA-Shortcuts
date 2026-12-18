@@ -102,6 +102,25 @@ MOBILE_APP = "mobile_app"
 REGISTERED_BY = "user_id"
 
 
+async def _administrator(hass: HomeAssistant, user_id: str | None) -> bool:
+    """Does that account administer this house?
+
+    None is Home Assistant itself — a time trigger, a script, a
+    restart — acting on nobody's behalf but the server's. That is the
+    context a scheduled automation runs in, and refusing it would
+    make the schedule this integration recommends impossible.
+
+    Everything the panel writes is behind an administrator. Anything
+    arriving another way is held to the same bar, so that a second
+    account in the house cannot put a recipe in front of the first
+    one and have it installed in good faith.
+    """
+    if user_id is None:
+        return True
+    user = await hass.auth.async_get_user(user_id)
+    return user is not None and user.is_admin
+
+
 def _owner(hass: HomeAssistant, device_id: str) -> str | None:
     """Which account the companion app registered that phone under.
 
@@ -280,6 +299,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             raise ServiceValidationError(
                 "The iOS Shortcuts integration is not loaded.")
 
+        # The panel's button is behind an administrator; so is this,
+        # for the same reason — it reaches somebody else's phone. A
+        # scheduled automation runs as the server and is let through.
+        if not await _administrator(hass, call.context.user_id):
+            raise ServiceValidationError(
+                "Only an administrator can ask a phone to report.")
+
         device = call.data.get("device", "")
         if not DEVICE_PATTERN.match(device):
             raise ServiceValidationError(f"'{device}' is not a device id.")
@@ -421,6 +447,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         """
         device = _sender(event, "Shortcut")
         if device is None:
+            return
+
+        # A recipe is written here and installed, later, by somebody
+        # else — so writing one is an administrator's doing, whether
+        # it arrives through the panel or off a phone.
+        if not await _administrator(hass, event.context.user_id):
+            _LOGGER.warning(
+                "A shortcut was sent by an account that does not "
+                "administer this house, and was ignored")
+            await store.note_import(device, (
+                "Only an administrator can put a shortcut in the list "
+                "here."))
             return
 
         data = event.data if isinstance(event.data, dict) else {}
