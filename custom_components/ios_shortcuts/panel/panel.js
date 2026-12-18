@@ -59,6 +59,40 @@ import(NAMES_URL).then(
   () => {},
 );
 
+// And which settings each of the phone's own actions takes. The same
+// file the server reads, so that a setting offered here is a setting
+// that end will agree to write: anything else it refuses, which would
+// be a save that fails for no visible reason.
+const NATIVES_URL =
+  `./natives.json${VERSION ? `?v=${encodeURIComponent(VERSION)}` : ""}`;
+let phoneActions = {};
+const NATIVES = fetch(NATIVES_URL)
+  .then((answer) => (answer.ok ? answer.json() : null))
+  .then((read) => {
+    if (read && read.actions && typeof read.actions === "object") {
+      phoneActions = read.actions;
+    }
+  }, () => {});
+
+// Which part of a block each kind written here is: nought opens one,
+// one divides it, two closes it — Apple's own numbering, and the same
+// numbering a carried action states inside itself.
+const BLOCK_PART = { if: 0, repeat: 0, otherwise: 1, endif: 2, endrepeat: 2 };
+
+// And everything that goes in when one is added. An If without its
+// End If is not half an If; it is a file the Shortcuts app reads to
+// the bottom looking for the rest, so the parts are never offered
+// one at a time.
+const BLOCK_WHOLE = {
+  if: ["if", "otherwise", "endif"],
+  repeat: ["repeat", "endrepeat"],
+};
+
+// The comparisons that compare nothing: having a value at all, or
+// none. Offering a box to type the value into would be a box with
+// nothing to do.
+const BARE_CONDITIONS = new Set([100, 101]);
+
 // iPhone and iPad report themselves plainly. Recent iPads claim to be
 // a Mac, so a Mac with a touch screen is counted too — Apple ships no
 // such thing otherwise.
@@ -329,6 +363,17 @@ const STYLE = `
   .block-wait   { --kind-colour: #fb8c00; }
   .block-notify { --kind-colour: #e53935; }
   .block-keep   { --kind-colour: #78909c; }
+  /* The phone's own: its blocks in one colour, since If and End If
+     are one thing split in two, and everything it does by itself in
+     another. */
+  .block-native { --kind-colour: #00897b; }
+  .block-if, .block-otherwise, .block-endif,
+  .block-repeat, .block-endrepeat { --kind-colour: #8d6e63; }
+  .block-comment { --kind-colour: #9e9e9e; }
+  .block-stop   { --kind-colour: #c62828; }
+  /* What a part that only closes a block says where its buttons
+     would be: it has none, and the reason is worth reading. */
+  .action .row .muted { font-size: .8rem; align-self: center; }
   /* A setting of a carried action, laid out as a row so a long
      list of them stays readable. */
   .setting-row { display: grid; grid-template-columns: 1fr; gap: 4px;
@@ -530,6 +575,21 @@ function own(table, key) {
     ? table[key] : undefined;
 }
 
+/** A name for a new block, shared by its parts and by nothing else.
+ *
+ *  It only has to be unique inside one file, so this is not a UUID
+ *  for its own sake — and `crypto.randomUUID` is missing over plain
+ *  HTTP, which is how a Home Assistant on a home network is reached
+ *  more often than not. */
+function newGroup() {
+  const maker = globalThis.crypto;
+  if (maker?.randomUUID) return maker.randomUUID();
+  const bits = maker?.getRandomValues
+    ? Array.from(maker.getRandomValues(new Uint8Array(16)))
+    : Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  return bits.map((one) => one.toString(16).padStart(2, "0")).join("");
+}
+
 function saysLanguage(key) {
   return /language$/i.test(String(key || ""));
 }
@@ -645,6 +705,10 @@ class IosShortcutsPanel extends HTMLElement {
     // decides every label on the page, so it is worth the wait — and
     // it resolves either way, so this cannot hang.
     await WORDING;
+    // The table of the phone's own actions comes the same way and is
+    // waited for alongside it: a picker drawn before it lands is a
+    // picker with nothing in it and no second chance to fill.
+    await NATIVES;
     this._words = wording(this._hass.language);
     try {
       this._status = await this._hass.callApi("GET", "ios_shortcuts/status");
@@ -1773,6 +1837,9 @@ class IosShortcutsPanel extends HTMLElement {
       // Nothing changed on a carried action: say nothing at all,
       // rather than send an empty overlay for the server to unpick.
       if (held.set && !Object.keys(held.set).length) delete held.set;
+      if (held.values && !Object.keys(held.values).length) {
+        delete held.values;
+      }
       return {
         kind: step.kind,
         origin: step.origin || "",
@@ -2053,6 +2120,43 @@ class IosShortcutsPanel extends HTMLElement {
     return holder;
   }
 
+  /** Whether a step is part of a block, and of which one.
+   *
+   *  A step written here says so by its kind; one carried off a
+   *  phone says so inside the action, where the reader found it. Both
+   *  have to answer, or half the blocks on screen would lay out flat
+   *  and the other half would be editable in ways that break them. */
+  _flow(step) {
+    // Nought is a part like any other, so what is asked is whether
+    // the kind is in the table at all — not whether what it says is
+    // true, which for an opening it never is.
+    const part = own(BLOCK_PART, step.kind);
+    if (part !== undefined) {
+      return { mode: part, group: String(step.data?.group || "") };
+    }
+    return step.flow || null;
+  }
+
+  /** Where a step's block begins and ends.
+   *
+   *  Everything between is inside it, nested blocks and all, so this
+   *  is the run that has to travel together when one is moved. A step
+   *  that is part of no block is its own span. */
+  _blockSpan(steps, index) {
+    const flow = this._flow(steps[index]);
+    const group = flow && flow.group;
+    if (!group) return { from: index, to: index };
+    let from = index;
+    let to = index;
+    steps.forEach((one, at) => {
+      const mine = this._flow(one);
+      if (!mine || mine.group !== group) return;
+      if (at < from) from = at;
+      if (at > to) to = at;
+    });
+    return { from, to };
+  }
+
   /** What a step is called at the top of its card. */
   _stepTitle(step) {
     const words = this._words;
@@ -2066,6 +2170,13 @@ class IosShortcutsPanel extends HTMLElement {
       // rather than written here is said by its colour and by the
       // line under its settings, not by a prefix on every one.
       return actionName(step.label) || words.kind_keep;
+    }
+    if (step.kind === "native") {
+      // Named as the Shortcuts app names it, once one has been
+      // picked. "Phone action" on a card that says Lock Screen
+      // underneath would be the panel talking about itself.
+      const which = String(step.data?.identifier || "");
+      return which ? actionName(which) : words.kind_native;
     }
     if (step.kind && step.kind !== "call") {
       return words[`kind_${step.kind}`] || step.kind;
@@ -2208,6 +2319,189 @@ class IosShortcutsPanel extends HTMLElement {
       holder.append(sounds);
     }
 
+    if (step.kind === "if") {
+      // What is compared. An answer Siri asked for, a variable by
+      // name, or nothing at all — which is how the Shortcuts app
+      // leaves an If that takes whatever the action before produced.
+      const asking = (this._draft?.questions || [])
+        .map((one) => ({
+          value: `ask:${one.name}`, label: one.prompt || one.name,
+        }));
+      const current = data.ask
+        ? `ask:${data.ask}`
+        : (data.variable !== undefined ? "var" : "");
+      holder.append(this._select(
+        words.if_input, current,
+        [{ value: "", label: words.if_input_last }].concat(
+          asking, [{ value: "var", label: words.if_input_variable }]),
+        (value) => {
+          if (value === "var") {
+            delete data.ask;
+            if (data.variable === undefined) data.variable = "";
+          } else if (value.startsWith("ask:")) {
+            data.ask = value.slice(4);
+            delete data.variable;
+          } else {
+            delete data.ask;
+            delete data.variable;
+          }
+          this._render();
+        }));
+      if (data.variable !== undefined) {
+        holder.append(this._field(
+          words.if_variable, data.variable || "",
+          (value) => set("variable", value),
+          { hint: words.if_variable_hint }));
+      }
+      const condition = Number(data.condition ?? 4);
+      holder.append(this._select(
+        words.if_condition, String(condition),
+        COMPARISONS.map(([value, label]) => ({
+          value: String(value), label,
+        })),
+        (value) => { set("condition", Number(value)); this._render(); }));
+      if (!BARE_CONDITIONS.has(condition)) {
+        holder.append(this._field(
+          words.if_value, data.value ?? "",
+          (value) => set("value", value)));
+      }
+    }
+
+    if (step.kind === "repeat") {
+      holder.append(this._field(
+        words.repeat_times, data.times ?? 2,
+        (value) => set("times", Number(value))));
+    }
+
+    if (step.kind === "comment") {
+      holder.append(this._field(
+        words.comment_text, data.text || "",
+        (value) => set("text", value), { multiline: true }));
+    }
+
+    // The parts that only close what something else opened have
+    // nothing to set, and saying so beats an empty card.
+    const part = own(BLOCK_PART, step.kind);
+    if (part === 1 || part === 2) {
+      holder.append(this._node("p", {
+        className: "muted", text: words.block_tail,
+      }));
+    }
+
+    if (step.kind === "stop") {
+      holder.append(this._node("p", {
+        className: "muted", text: words.stop_about,
+      }));
+    }
+
+    if (step.kind === "native") holder.append(this._nativeCard(step));
+
+    return holder;
+  }
+
+  /** One of the phone's own actions: which, and what it is set to.
+   *
+   *  Three hundred of them, so the list is worth filtering — typing
+   *  "lock" to find Lock Screen is how the Shortcuts app finds one
+   *  too. What each takes comes from the shipped table, and nothing
+   *  outside it can be picked: an action this end would refuse has no
+   *  business being offered. */
+  _nativeCard(step) {
+    const words = this._words;
+    const holder = this._node("div");
+    const data = step.data || (step.data = {});
+    const which = String(data.identifier || "");
+
+    const named = Object.keys(phoneActions).map((one) => ({
+      value: one, label: actionName(one),
+    })).sort((a, b) => a.label.localeCompare(b.label));
+    const looking = String(step.looking || "").trim().toLowerCase();
+    const shown = looking
+      ? named.filter((one) => one.label.toLowerCase().includes(looking)
+        || one.value.toLowerCase().includes(looking))
+      : named;
+    // Whatever is already picked stays in the list even when the
+    // filter excludes it: a select that cannot show its own value
+    // silently reads as the first thing in it.
+    if (which && !shown.some((one) => one.value === which)) {
+      shown.unshift({ value: which, label: actionName(which) });
+    }
+
+    holder.append(this._field(
+      words.native_search, step.looking || "",
+      (value) => {
+        step.looking = value;
+        this._render();
+      },
+      { hint: words.native_search_hint }));
+    holder.append(this._select(
+      words.native_action, which,
+      [{ value: "", label: words.choose }].concat(shown),
+      (value) => {
+        data.identifier = value;
+        // The settings belonged to the action that was there before.
+        data.values = {};
+        this._render();
+      },
+      { hint: shown.length === named.length
+        ? "" : `${shown.length} / ${named.length}` }));
+
+    if (!which) return holder;
+    const shape = own(phoneActions, which) || [];
+    const values = data.values || (data.values = {});
+    if (!Array.isArray(shape) || !shape.length) {
+      holder.append(this._node("p", {
+        className: "muted", text: words.native_nothing,
+      }));
+      return holder;
+    }
+    for (const one of shape) {
+      if (!one || typeof one.k !== "string") continue;
+      const key = one.k;
+      const label = String(one.l || key);
+      const at = own(values, key);
+      if (one.t === "switch") {
+        const box = this._node("label", { className: "ask" });
+        const tick = this._node("input");
+        tick.type = "checkbox";
+        tick.checked = at === true;
+        tick.addEventListener("change", () => {
+          // Off is a setting too: the Shortcuts app writes a false
+          // only when somebody turned it off on purpose, and so does
+          // this — unticking one it never had leaves it unset.
+          if (tick.checked) values[key] = true;
+          else if (at !== undefined) values[key] = false;
+          this._render();
+        });
+        box.append(tick);
+        box.append(this._node("span", { text: label }));
+        holder.append(box);
+        continue;
+      }
+      if (one.t === "choice") {
+        holder.append(this._select(
+          label, at === undefined ? "" : String(values[key]),
+          [{ value: "", label: words.choose }].concat(
+            (one.c || []).map((each) => ({
+              value: String(each), label: String(each),
+            }))),
+          (value) => {
+            if (value === "") delete values[key];
+            else values[key] = value;
+          }));
+        continue;
+      }
+      holder.append(this._field(
+        label, at === undefined ? "" : values[key],
+        (value) => {
+          if (value === "") delete values[key];
+          else if (one.t === "number") {
+            const amount = Number(value);
+            values[key] = Number.isFinite(amount) ? amount : value;
+          } else values[key] = value;
+        },
+        { hint: one.t === "words" ? words.native_words_hint : "" }));
+    }
     return holder;
   }
 
@@ -2237,30 +2531,78 @@ class IosShortcutsPanel extends HTMLElement {
 
     // Moving one up or down is how a list of things that happen in
     // order gets put right; it is not worth a drag-and-drop.
+    //
+    // A block moves whole. Its parts hold together by a shared name
+    // and nothing else, so an End If that can be nudged one place up
+    // is an End If that can be nudged past the thing it closes — and
+    // the Shortcuts app would read the file as a block that never
+    // ends. Hence: the opening carries the lot, and the parts that
+    // only close it carry no buttons at all.
+    const flow = this._flow(step);
+    const span = this._blockSpan(draft.steps, index);
     const buttons = this._node("div", { className: "row" });
-    const move = (to) => {
-      const [taken] = draft.steps.splice(index, 1);
-      draft.steps.splice(to, 0, taken);
+    const move = (up) => {
+      const steps = draft.steps;
+      // One row at a time, the whole block travelling together. One
+      // row is always somewhere a step may legally sit: between the
+      // If and the Otherwise is inside the block, after the End If is
+      // outside it, and that is exactly how dragging one in the
+      // Shortcuts app behaves. Stepping over a neighbouring block
+      // whole would be fewer clicks and no way at all to put
+      // something inside one.
+      const target = up ? span.from - 1 : span.to + 2;
+      const taken = steps.splice(span.from, span.to - span.from + 1);
+      const at = target > span.from ? target - taken.length : target;
+      steps.splice(Math.max(0, at), 0, ...taken);
       this._render();
     };
-    if (index > 0) {
-      buttons.append(this._node("button", {
-        className: "quiet", text: "↑",
-        attributes: { title: words.move_up, "aria-label": words.move_up },
-        onClick: () => move(index - 1),
-      }));
-    }
-    if (index < draft.steps.length - 1) {
-      buttons.append(this._node("button", {
-        className: "quiet", text: "↓",
-        attributes: { title: words.move_down, "aria-label": words.move_down },
-        onClick: () => move(index + 1),
-      }));
-    }
-    if (draft.steps.length > 1) {
-      buttons.append(this._node("button", {
-        className: "danger", text: words.remove,
-        onClick: () => { draft.steps.splice(index, 1); this._render(); },
+    if (!flow || flow.mode === 0) {
+      if (span.from > 0) {
+        buttons.append(this._node("button", {
+          className: "quiet", text: "↑",
+          attributes: { title: words.move_up, "aria-label": words.move_up },
+          onClick: () => move(true),
+        }));
+      }
+      if (span.to < draft.steps.length - 1) {
+        buttons.append(this._node("button", {
+          className: "quiet", text: "↓",
+          attributes: { title: words.move_down, "aria-label": words.move_down },
+          onClick: () => move(false),
+        }));
+      }
+      // Removing an If removes the End If with it: half a block is
+      // not an action, and leaving one behind would leave a shortcut
+      // nothing here would agree to save.
+      const group = flow ? flow.group : "";
+      const going = group
+        ? draft.steps.filter((one) => {
+          const mine = this._flow(one);
+          return mine && mine.group === group;
+        }).length
+        : 1;
+      if (draft.steps.length > going) {
+        buttons.append(this._node("button", {
+          className: "danger",
+          text: going > 1 ? `${words.remove} (${going})` : words.remove,
+          onClick: () => {
+            if (group) {
+              draft.steps = draft.steps.filter((one) => {
+                const mine = this._flow(one);
+                return !mine || mine.group !== group;
+              });
+            } else {
+              draft.steps.splice(index, 1);
+            }
+            this._render();
+          },
+        }));
+      }
+    } else {
+      buttons.append(this._node("span", {
+        className: "muted",
+        text: words.block_held,
+        attributes: { title: words.block_held_hint },
       }));
     }
     head.append(buttons);
@@ -2374,7 +2716,8 @@ class IosShortcutsPanel extends HTMLElement {
     // the Shortcuts app shows.
     let depth = 0;
     draft.steps.forEach((step, index) => {
-      const mode = step.flow ? step.flow.mode : null;
+      const flow = this._flow(step);
+      const mode = flow ? flow.mode : null;
       if (mode === 2 || mode === 1) depth = Math.max(0, depth - 1);
       list.append(this._actionCard(draft, step, index, depth));
       if (mode === 0 || mode === 1) depth = Math.min(8, depth + 1);
@@ -2389,14 +2732,35 @@ class IosShortcutsPanel extends HTMLElement {
         className: `chip block-${kind}`,
         text: `＋ ${text}`,
         onClick: () => {
-          draft.steps.push(this._blankStep(kind === "call" ? undefined : kind));
+          // A block arrives whole, under one name its parts share:
+          // adding an If means adding the End If that closes it, or
+          // the panel would be a way to write a file nothing reads.
+          const whole = own(BLOCK_WHOLE, kind);
+          if (whole) {
+            const group = newGroup();
+            for (const part of whole) {
+              const made = this._blankStep(part);
+              made.data.group = group;
+              if (part === "if") made.data.condition = 4;
+              if (part === "repeat") made.data.times = 2;
+              draft.steps.push(made);
+            }
+          } else {
+            draft.steps.push(
+              this._blankStep(kind === "call" ? undefined : kind));
+          }
           this._render();
         },
       });
       adding.append(chip);
     };
     offer("call", words.add_action);
-    for (const kind of ["text", "speak", "wait", "notify"]) {
+    for (const kind of ["native", "text", "speak", "wait", "notify"]) {
+      offer(kind, words[`add_${kind}`]);
+    }
+    // The phone's own blocks, last: they are the scaffolding a
+    // shortcut is built on rather than things it does.
+    for (const kind of ["if", "repeat", "comment", "stop"]) {
       offer(kind, words[`add_${kind}`]);
     }
     list.append(adding);
@@ -2455,6 +2819,8 @@ class IosShortcutsPanel extends HTMLElement {
             data: {
               ...(one.data || {}),
               ...(one.data?.set ? { set: { ...one.data.set } } : {}),
+              ...(one.data?.values
+                ? { values: { ...one.data.values } } : {}),
             },
           });
         }

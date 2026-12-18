@@ -27,6 +27,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import natives
+
 # The object replacement character. Apple uses it as the slot where a
 # previous action's output will land.
 SLOT = "\ufffc"
@@ -578,6 +580,38 @@ TEXT = "text"
 WAIT = "wait"
 NOTIFY = "notify"
 KEEP = "keep"
+# The phone's own blocks, which are three actions in a file and one
+# thing on screen. Reading them was not enough: a shortcut that has
+# to ask a question and then do one thing or another cannot be built
+# here at all unless this end can write an If.
+IF = "if"
+OTHERWISE = "otherwise"
+ENDIF = "endif"
+REPEAT = "repeat"
+ENDREPEAT = "endrepeat"
+COMMENT = "comment"
+STOP = "stop"
+# Any other action of the phone's own, named by its identifier and
+# filled in from the table that says what settings it takes.
+NATIVE = "native"
+
+# Which action makes each part, and which part it is. A block is held
+# together by its grouping identifier and by nothing else, so the
+# three parts have to agree on one.
+BLOCK_SHAPE = {
+    IF: ("is.workflow.actions.conditional", 0),
+    OTHERWISE: ("is.workflow.actions.conditional", 1),
+    ENDIF: ("is.workflow.actions.conditional", 2),
+    REPEAT: ("is.workflow.actions.repeat.count", 0),
+    ENDREPEAT: ("is.workflow.actions.repeat.count", 2),
+}
+
+# The comparisons Apple writes as numbers, and the ones among them
+# that compare a number rather than a word.
+COMPARISONS = frozenset({0, 1, 2, 3, 4, 5, 8, 9, 99, 100, 101, 999, 1003})
+NUMERIC = frozenset({0, 1, 2, 3, 1003})
+# Having any value at all, or none: nothing is compared with.
+BARE = frozenset({100, 101})
 
 
 @dataclass
@@ -740,7 +774,138 @@ class Shortcut:
                 },
             }]
 
+        if step.kind in BLOCK_SHAPE:
+            return [self._block(step, ids, identifier)]
+
+        if step.kind == COMMENT:
+            return [{
+                "WFWorkflowActionIdentifier": "is.workflow.actions.comment",
+                "WFWorkflowActionParameters": {
+                    "WFCommentActionText": str(data.get("text", "")),
+                    "UUID": identifier,
+                },
+            }]
+
+        if step.kind == STOP:
+            return [{
+                "WFWorkflowActionIdentifier": "is.workflow.actions.exit",
+                "WFWorkflowActionParameters": {"UUID": identifier},
+            }]
+
+        if step.kind == NATIVE:
+            return self._native(step, ids, identifier)
+
         return []
+
+    def _native(self, step: Step, ids: dict[str, str],
+                identifier: str) -> list[dict[str, Any]]:
+        """One of the phone's own actions, as the table describes it.
+
+        Only the settings the table knows are written, and only the
+        ones that were actually given a value: Shortcuts leaves every
+        default out of the file, and writing an empty string where the
+        app would have written nothing is how an action ends up doing
+        nothing at all.
+        """
+        data = step.data or {}
+        which = str(data.get("identifier", ""))
+        if not natives.known(which):
+            return []
+        given = data.get("values")
+        given = given if isinstance(given, dict) else {}
+        parameters: dict[str, Any] = {"UUID": identifier}
+        for setting in natives.fields(which):
+            key = setting["key"]
+            if key not in given:
+                continue
+            value = given[key]
+            sort = setting["sort"]
+            if sort == natives.SWITCH:
+                parameters[key] = bool(value)
+                continue
+            if value in (None, ""):
+                continue
+            if sort == natives.NUMBER:
+                try:
+                    amount = float(value)
+                except (TypeError, ValueError):
+                    continue
+                parameters[key] = (int(amount) if setting["whole"]
+                                   else amount)
+                continue
+            if sort == natives.CHOICE:
+                if str(value) in setting["choices"]:
+                    parameters[key] = str(value)
+                continue
+            if sort == natives.WORDS:
+                parameters[key] = self._words_value(str(value), ids)
+                continue
+            parameters[key] = str(value)
+        return [{"WFWorkflowActionIdentifier": which,
+                 "WFWorkflowActionParameters": parameters}]
+
+    def _block(self, step: Step, ids: dict[str, str],
+               identifier: str) -> dict[str, Any]:
+        """One part of a block: If, Otherwise, End If, Repeat, End.
+
+        The grouping identifier is the whole of what ties the parts
+        together; written without a matching one the Shortcuts app
+        reads the file as a block that never ends.
+        """
+        data = step.data or {}
+        which, mode = BLOCK_SHAPE[step.kind]
+        group = str(data.get("group") or "") or str(uuid.uuid4())
+        parameters: dict[str, Any] = {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": mode,
+            "UUID": identifier,
+        }
+
+        if step.kind == IF:
+            condition = data.get("condition", 4)
+            try:
+                condition = int(condition)
+            except (TypeError, ValueError):
+                condition = 4
+            if condition not in COMPARISONS:
+                condition = 4
+            parameters["WFCondition"] = condition
+
+            # What is compared. An answer given at the start, or a
+            # variable by name — and if neither is named, nothing at
+            # all, which is how the Shortcuts app itself leaves an If
+            # that takes whatever the action before it produced.
+            asked = str(data.get("ask", "") or "")
+            named = str(data.get("variable", "") or "")
+            probe = None
+            if asked and asked in ids:
+                probe = action_output(ids[asked], "Provided Input")
+            elif named:
+                probe = variable(named, as_text=True)
+            if probe is not None:
+                parameters["WFInput"] = {"Type": "Variable",
+                                         "Variable": probe}
+
+            if condition not in BARE:
+                value = data.get("value", "")
+                if condition in NUMERIC:
+                    try:
+                        parameters["WFNumberValue"] = float(value)
+                    except (TypeError, ValueError):
+                        parameters["WFNumberValue"] = 0.0
+                else:
+                    parameters["WFConditionalActionString"] = \
+                        self._words_value(str(value), ids)
+
+        if step.kind == REPEAT:
+            try:
+                times = int(data.get("times", 2))
+            except (TypeError, ValueError):
+                times = 2
+            parameters["WFRepeatCount"] = max(1, times)
+
+        return {"WFWorkflowActionIdentifier": which,
+                "WFWorkflowActionParameters": parameters}
 
     def actions(self) -> list[dict[str, Any]]:
         built: list[dict[str, Any]] = []

@@ -204,7 +204,7 @@ on a desktop rather than a desktop layout squeezed onto one.
 ### The phone's own actions
 
 A shortcut that only ever calls Home Assistant is not a shortcut
-anybody writes. Beside **Add an action** are four more, which run on
+anybody writes. Beside **Add an action** are the rest, which run on
 the phone and never reach this end:
 
 | Button | What the phone does | Settings |
@@ -213,6 +213,27 @@ the phone and never reach this end:
 | **Add speech** | Says it out loud | the words, language, voice, speed, pitch, and whether to wait until it has finished |
 | **Add a pause** | Waits | seconds |
 | **Add a notification** | Puts a banner on the screen | title, message, sound |
+| **Phone action** | Any of about three hundred others: lock the screen, open a page, shut down, set the volume, copy to the clipboard, take a screenshot | whatever that action takes |
+| **If** | Runs one branch or the other | what to compare, how, and with what |
+| **Repeat** | Runs the actions inside it again and again | how many times |
+| **Comment** | Nothing. A note to whoever reads it next | the note |
+| **Stop** | Ends the shortcut there | — |
+
+**Phone action** opens the list the Shortcuts app calls its action
+drawer. Type a word to narrow it — "lock" finds *Lock Screen*, *Lock
+App* and *Set Orientation Lock* — and the settings for whichever is
+picked appear underneath, each one a box, a tick, a number or a list.
+What those settings are called, and which values a list offers, was
+taken from real shortcut files: a key a phone wrote is a key a phone
+reads. An action nobody listed cannot be picked here and would be
+refused on the way in, because an identifier typed into a browser has
+no business reaching a file somebody installs.
+
+Settings left alone are left out of the file altogether, exactly as
+the Shortcuts app does it. An action whose odder settings are missing
+from the list — a photo album, a content filter — is still a working
+action here; it simply offers fewer of them than the app would, and
+the ones it offers are the ones that can be written without guessing.
 
 Language and voice are both lists, not boxes to type an identifier
 into. *Same as the phone* — the first entry in each — is nearly always
@@ -248,13 +269,30 @@ output — is shown and left alone, because this end has no sound way to
 offer you a different one. Only what you actually change is recorded;
 an action you do not touch goes back out byte for byte.
 
-**Blocks read as blocks.** An *If* is three actions in the file — an
-opening, an *Otherwise*, an *End If* — and a shortcut written on a
-phone is full of them. The editor draws them the way the Shortcuts app
-does: named part by part, with everything inside indented under its
-own line, however deep it goes. A condition is a list of comparisons
-rather than the number Apple writes for one, so *Is greater than* says
-so instead of saying `2`.
+**Blocks read as blocks, and are written the same way.** An *If* is
+three actions in the file — an opening, an *Otherwise*, an *End If* —
+and a shortcut written on a phone is full of them. The editor draws
+them the way the Shortcuts app does: named part by part, with
+everything inside indented under its own line, however deep it goes. A
+condition is a list of comparisons rather than the number Apple writes
+for one, so *Is greater than* says so instead of saying `2`.
+
+**If** adds all three parts at once, under one name they share. An If
+without its End If is not half an If: it is a file the Shortcuts app
+reads to the bottom looking for the rest. So the parts that only close
+a block carry no buttons at all — nothing to move them, nothing to
+delete them — and removing the *If* removes the *Otherwise* and the
+*End If* with it. The button says how many it is about to take. The
+same holds for a block carried off a phone: its *End Repeat* is as
+fixed as one written here.
+
+Everything else moves one row at a time, blocks and all. One row is
+always somewhere an action may legally sit — between the *If* and the
+*Otherwise* is inside the block, after the *End If* is outside it — so
+nudging a step up twice puts it in the branch, and a block moved down
+carries its whole contents with it. A shortcut whose blocks do not add
+up is refused before it is saved, with the action number that does not
+close.
 
 The questions are asked **once, at the start**, before any action runs.
 So one answer can feed several actions, and Siri holds a single
@@ -550,6 +588,11 @@ committed here, and documented here.
   [viticci/shortcuts-playground-plugin](https://github.com/viticci/shortcuts-playground-plugin),
   which lists the identifiers the Shortcuts app ships with. The names
   themselves are Apple's.
+- Which settings each of the phone's own actions takes was assembled
+  against the reference in
+  [anupml/unqforge](https://github.com/anupml/unqforge), which records,
+  action by action, the parameter keys observed in real shortcut files
+  and the sort of value each held. The keys are Apple's.
 - The idea of generating `.shortcut` files from a server comes from
   [johnpc/shortcuts](https://github.com/johnpc/shortcuts); none of its
   code is used here.

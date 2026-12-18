@@ -24,6 +24,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from . import natives
 from .builder import STRUCTURAL, carried, flow_of, settings_of
 from .const import STORAGE_KEY, STORAGE_VERSION
 
@@ -150,7 +151,25 @@ class Question:
 CALL = "call"
 PHONE_KINDS = ("speak", "text", "wait", "notify")
 KEEP = "keep"
-KINDS = (CALL,) + PHONE_KINDS + (KEEP,)
+# The phone's own blocks. Each is three actions in the file and one
+# thing on screen, and the three are held together by nothing but a
+# grouping identifier they share — so they are checked here as a
+# whole: every opening closed, every close belonging to an opening.
+OPENS = {"if": "endif", "repeat": "endrepeat"}
+MIDDLES = {"otherwise": "if"}
+CLOSES = {"endif": "if", "endrepeat": "repeat"}
+BLOCK_KINDS = tuple(OPENS) + tuple(MIDDLES) + tuple(CLOSES)
+PLAIN_KINDS = ("comment", "stop")
+# Any other action of the phone's own, named by the identifier the
+# Shortcuts app gives it and filled in from the shipped table.
+NATIVE = "native"
+KINDS = ((CALL,) + PHONE_KINDS + BLOCK_KINDS + PLAIN_KINDS
+         + (NATIVE, KEEP))
+
+# The comparisons an If may make, as Apple numbers them, and how many
+# times a Repeat may go round.
+COMPARISONS = frozenset({0, 1, 2, 3, 4, 5, 8, 9, 99, 100, 101, 999, 1003})
+MAX_TIMES = 1000
 
 # How long a piece of spoken or written text in one of those may be,
 # and how big an action carried through untouched may get.
@@ -197,7 +216,42 @@ SETTINGS: dict[str, tuple[str, ...]] = {
     "speak": ("text", "wait", "language", "voice", "rate", "pitch"),
     "wait": ("seconds",),
     "notify": ("title", "body", "sound"),
+    # A block part carries the identifier its parts share, and the
+    # opening carries what it is for: what an If compares, and how
+    # many times a Repeat goes round.
+    "if": ("group", "condition", "value", "ask", "variable"),
+    "otherwise": ("group",),
+    "endif": ("group",),
+    "repeat": ("group", "times"),
+    "endrepeat": ("group",),
+    "comment": ("text",),
+    "stop": (),
+    # Which of the phone's own actions this is, and what was put in
+    # its settings. Both are checked against the shipped table.
+    NATIVE: ("identifier", "values"),
 }
+
+
+def _part(step: "Step") -> tuple[int, str] | None:
+    """Which part of a block a step is, and which block it belongs to.
+
+    Nought opens one, one divides it, two closes it — Apple's own
+    numbering. Steps written here say so by their kind; steps carried
+    through from a phone say so inside the action itself, and both
+    have to be counted or a block half of each would pass unchecked.
+    """
+    if step.kind in OPENS:
+        return 0, str(step.data.get("group") or "")
+    if step.kind in MIDDLES:
+        return 1, str(step.data.get("group") or "")
+    if step.kind in CLOSES:
+        return 2, str(step.data.get("group") or "")
+    if step.kind == KEEP:
+        kept = carried(step.data.get("plist"))
+        flow = flow_of(kept) if kept else None
+        if flow:
+            return int(flow["mode"]), str(flow["group"] or "")
+    return None
 
 
 def _settings(kind: str, data: Any) -> dict[str, Any]:
@@ -348,6 +402,103 @@ class Definition:
         data["payload"] = self.payload
         return data
 
+    def _check_native(self, step: "Step", number: int) -> None:
+        """One of the phone's own actions, against the shipped table.
+
+        The identifier is not taken on trust: a browser that asks for
+        an action nobody listed is asking for an identifier to be
+        written into a file somebody installs, and the answer is no.
+        """
+        which = step.data.get("identifier")
+        if not isinstance(which, str) or not natives.known(which):
+            raise InvalidDefinition(
+                f"Action {number} is not one of the phone's own actions "
+                "this end knows how to write.")
+        given = step.data.get("values")
+        if given is None:
+            return
+        if not isinstance(given, dict):
+            raise InvalidDefinition(
+                f"The settings of action {number} are not a list of "
+                "settings.")
+        if len(given) > MAX_CHANGED:
+            raise InvalidDefinition(
+                f"Action {number} sets more than {MAX_CHANGED} settings.")
+        for key, value in given.items():
+            setting = natives.field(which, str(key))
+            if setting is None:
+                raise InvalidDefinition(
+                    f"Action {number} has no setting called "
+                    f"'{_clean(str(key), 40)}'.")
+            said = _clean(str(key), 40)
+            sort = setting["sort"]
+            if sort == natives.SWITCH:
+                if not isinstance(value, bool):
+                    raise InvalidDefinition(
+                        f"The {said} of action {number} has to be a "
+                        "yes-or-no.")
+                continue
+            if sort == natives.NUMBER:
+                if isinstance(value, str) and not value.strip():
+                    continue
+                try:
+                    amount = float(value)
+                except (TypeError, ValueError):
+                    raise InvalidDefinition(
+                        f"The {said} of action {number} has to be a "
+                        "number.") from None
+                if not isfinite(amount) or not (
+                        -MAX_NUMBER <= amount <= MAX_NUMBER):
+                    raise InvalidDefinition(
+                        f"The {said} of action {number} is not a number "
+                        "that can be written.")
+                continue
+            if not isinstance(value, str):
+                raise InvalidDefinition(
+                    f"The {said} of action {number} has to be text.")
+            if len(value) > MAX_WORDS:
+                raise InvalidDefinition(
+                    f"The {said} of action {number} is longer than "
+                    f"{MAX_WORDS} characters.")
+            if (sort == natives.CHOICE and value
+                    and value not in setting["choices"]):
+                raise InvalidDefinition(
+                    f"The {said} of action {number} is not one of the "
+                    "things it can be.")
+
+    def _check_blocks(self) -> None:
+        """Every block opened, closed, and closed in the right order.
+
+        A block is three actions sharing a grouping identifier and
+        nothing else. An End If with no If, or an If with no End If,
+        gives a file the Shortcuts app reads to the bottom looking for
+        the other half — so it is refused here, where it can be said
+        why, rather than installed and found wanting.
+        """
+        open_now: list[tuple[str, int]] = []
+        for number, step in enumerate(self.steps, start=1):
+            part = _part(step)
+            if part is None:
+                continue
+            mode, group = part
+            if not group:
+                raise InvalidDefinition(
+                    f"Action {number} is part of a block but says nothing "
+                    "about which one.")
+            if mode == 0:
+                open_now.append((group, number))
+                continue
+            if not open_now or open_now[-1][0] != group:
+                raise InvalidDefinition(
+                    f"Action {number} belongs to a block that is not open "
+                    "at that point.")
+            if mode != 1:
+                open_now.pop()
+        if open_now:
+            raise InvalidDefinition(
+                f"Action {open_now[-1][1]} opens a block that nothing "
+                "closes.")
+
     def validate(self) -> None:
         """Refuse early what would build an unusable shortcut.
 
@@ -433,6 +584,70 @@ class Definition:
                             f"The {key} of action {number} is longer than "
                             f"{MAX_ORIGIN} characters.")
 
+            if step.kind in BLOCK_KINDS:
+                group = step.data.get("group")
+                if not isinstance(group, str) or not group.strip():
+                    raise InvalidDefinition(
+                        f"Action {number} is part of a block but says "
+                        "nothing about which one.")
+                if len(group) > MAX_ORIGIN:
+                    raise InvalidDefinition(
+                        f"The block of action {number} is named by more "
+                        f"than {MAX_ORIGIN} characters.")
+                if step.kind == "if":
+                    condition = step.data.get("condition", 4)
+                    if isinstance(condition, bool) or not isinstance(
+                            condition, int) or condition not in COMPARISONS:
+                        raise InvalidDefinition(
+                            f"Action {number} compares in a way this does "
+                            "not know how to write.")
+                    value = step.data.get("value", "")
+                    if isinstance(value, str) and len(value) > MAX_WORDS:
+                        raise InvalidDefinition(
+                            f"What action {number} compares with is longer "
+                            f"than {MAX_WORDS} characters.")
+                    if not isinstance(value, (str, int, float, bool)):
+                        raise InvalidDefinition(
+                            f"What action {number} compares with has to be "
+                            "a word or a number.")
+                    if isinstance(value, float) and not isfinite(value):
+                        raise InvalidDefinition(
+                            f"What action {number} compares with has to be "
+                            "a number.")
+                    for key in ("ask", "variable"):
+                        said = step.data.get(key)
+                        if said is not None and len(str(said)) > MAX_NAME:
+                            raise InvalidDefinition(
+                                f"The {key} of action {number} is longer "
+                                f"than {MAX_NAME} characters.")
+                if step.kind == "repeat":
+                    try:
+                        times = int(step.data.get("times", 2))
+                    except (TypeError, ValueError):
+                        raise InvalidDefinition(
+                            f"Action {number} has to repeat a whole number "
+                            "of times.") from None
+                    if not 1 <= times <= MAX_TIMES:
+                        raise InvalidDefinition(
+                            f"Action {number} may repeat between 1 and "
+                            f"{MAX_TIMES} times.")
+                continue
+
+            if step.kind == "comment":
+                said = step.data.get("text", "")
+                if not isinstance(said, str) or len(said) > MAX_WORDS:
+                    raise InvalidDefinition(
+                        f"The note on action {number} has to be text, and "
+                        f"no longer than {MAX_WORDS} characters.")
+                continue
+
+            if step.kind == NATIVE:
+                self._check_native(step, number)
+                continue
+
+            if step.kind == "stop":
+                continue
+
             if step.kind in PHONE_KINDS:
                 for key in ("text", "title", "body", "voice", "language"):
                     value = step.data.get(key)
@@ -482,6 +697,8 @@ class Definition:
                     f"The data of action {number} is longer than "
                     f"{MAX_PAYLOAD} characters."
                 )
+        self._check_blocks()
+
         altogether = sum(
             len(str(step.data.get("plist", "")))
             for step in self.steps if step.kind == KEEP)
