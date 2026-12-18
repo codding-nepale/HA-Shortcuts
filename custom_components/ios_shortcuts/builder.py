@@ -405,7 +405,12 @@ def inventory(event: str, device: str,
             "WFWorkflowActionIdentifier": "is.workflow.actions.text.combine",
             "WFWorkflowActionParameters": {
                 "UUID": joined,
-                "WFInput": action_output(names, "Name"),
+                # Every neighbour here takes its input as "WFInput".
+                # This one action does not: it reads "text", and an
+                # input filed under WFInput is dropped without a
+                # murmur, leaving the grey "Text List" placeholder the
+                # editor shows for a field nobody filled.
+                "text": action_output(names, "Name"),
                 "WFTextSeparator": "New Lines",
             },
         },
