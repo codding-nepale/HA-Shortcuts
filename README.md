@@ -108,6 +108,14 @@ on purpose: every button it could offer would fail.
    > so, spells out **General › Open Links In › Apple Safari (in app)**
    > in the app's own wording, and offers a button that opens that
    > screen. Set once, the certificate never leaves Home Assistant.
+   >
+   > **This is the only thing that ever leaves.** A shortcut is just a
+   > file, and the app takes delivery of files itself: tapping
+   > *Install* fetches it inside the panel and hands it to the app's
+   > own download sheet. No browser opens, and the setting above makes
+   > no difference to it. A configuration profile is the one
+   > exception, because iOS will not install one from a web view at
+   > all.
 3. **Settings → Profile Downloaded**, near the top → **Install**.
 4. **Settings → General → About → Certificate Trust Settings** → switch
    it on.

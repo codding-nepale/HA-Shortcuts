@@ -842,9 +842,88 @@ class IosShortcutsPanel extends HTMLElement {
     }
   }
 
+  /** The path alone, resolved against the page this panel came from.
+   *
+   *  A signed link is built on the server's external address, which
+   *  need not be the address in use here -- at home the app often
+   *  speaks to the local one. The signature covers the path and its
+   *  query and says nothing about the host, so dropping the host
+   *  keeps the link valid and keeps the request same-origin, which
+   *  is what lets this page read the answer at all. */
+  _samePath(url) {
+    try {
+      const parsed = new URL(url, window.location.href);
+      return parsed.pathname + parsed.search;
+    } catch {
+      return url;
+    }
+  }
+
+  /** Fetch the file here, and hand it to the app as a download.
+   *
+   *  A shortcut is only a file, and the app knows how to take
+   *  delivery of one: it carries a download sheet of its own. So
+   *  nothing is handed to the system, no browser opens, and which
+   *  browser the phone prefers stops mattering.
+   *
+   *  Reading it here also steps around the reason this ever left the
+   *  app: a navigation inside the app's web view picks up an extra
+   *  parameter the link was never signed for, and is turned away. A
+   *  fetch adds nothing to the address. */
+  async _deliver(key) {
+    const url = this._cached(key)?.url || await this._fetchLink(key);
+    const response = await fetch(this._samePath(url));
+    if (!response.ok) {
+      throw new Error(`The server answered ${response.status}.`);
+    }
+    const blob = await response.blob();
+    // The name travels in the header; a blob has none of its own.
+    const offered = /filename="([^"]+)"/.exec(
+      response.headers.get("Content-Disposition") || "");
+    const href = URL.createObjectURL(blob);
+    try {
+      const anchor = this._node("a");
+      anchor.href = href;
+      anchor.download = offered ? offered[1] : "shortcut.shortcut";
+      // Never added to the document: the click is all that is needed,
+      // and the panel's own markup stays as it was.
+      anchor.click();
+    } finally {
+      // Long enough for the download to have been taken up, short
+      // enough not to sit on the file.
+      setTimeout(() => URL.revokeObjectURL(href), 60000);
+    }
+  }
+
   /** A link that installs something on this phone: dressed as soon as
    *  its address arrives, and still working if it is tapped first. */
   _opener(key, holder, label = "") {
+    // Inside the app everything but the certificate is delivered
+    // without leaving -- see _deliver. The certificate cannot be:
+    // iOS installs a configuration profile from Safari and from
+    // nowhere else, so that one alone still goes out the door.
+    if (key !== CERTIFICATE && IN_COMPANION_APP) {
+      const button = this._node("button", {
+        text: label || this._words.install,
+        onClick: async () => {
+          button.disabled = true;
+          try {
+            await this._deliver(key);
+          } catch (error) {
+            // Nothing arrived. Say why, and put the address on screen:
+            // it still opens from anywhere that can reach it.
+            holder.replaceChildren(this._node("p", {
+              className: "error", text: this._message(error),
+            }));
+            await this._showLink(holder, key);
+          } finally {
+            button.disabled = false;
+          }
+        },
+      });
+      return button;
+    }
+
     const anchor = this._node("a", {
       className: "button", text: this._words.install_certificate,
     });
