@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "获取取回快捷指令的链接",
-      "description": "返回一个快捷指令的链接；在 iPhone 上运行它，可把选中的快捷指令交回 Home Assistant，以便在这里编辑。",
-      "fields": {
-        "device": {
-          "name": "设备",
-          "description": "由哪台 iPhone 交出快捷指令。"
-        }
-      }
-    },
     "refresh": {
       "name": "向手机要一份新的清单",
       "description": "在 iPhone 上放一条通知，轻点它就会运行汇报用的快捷指令，让这里的清单保持最新。手机上不会自己运行，仍要有人轻点。",

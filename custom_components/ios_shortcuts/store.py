@@ -56,6 +56,11 @@ MAX_REPORTED = 200
 # person to read on one line, not for a stack trace.
 MAX_TROUBLE = 300
 
+# And how many such notes are kept. A phone sends one event per
+# shortcut now, so this is what stops a phone full of them from
+# becoming a storage file full of complaints.
+MAX_REFUSED = 50
+
 # How a device came to be trusted: the check answered, or someone
 # said so.
 BY_CHECK = "checked"
@@ -92,10 +97,18 @@ class Device:
     # only the shortcuts that speak to Home Assistant are named.
     shortcuts: list[str] = field(default_factory=list)
     reported_at: str = ""
-    # Why the last shortcut this phone handed over was turned away,
-    # if it was. Cleared as soon as one comes through: a complaint
-    # about something already put right is worse than no complaint.
+    # The ones that came over and could not be kept, by name and
+    # reason. Each report overwrites its own entry and the ones no
+    # longer on the phone are dropped, so a complaint never outlives
+    # what it was about.
+    refused: dict[str, str] = field(default_factory=dict)
+    # Something wrong with the whole report rather than one shortcut.
     trouble: str = ""
+    # Whether Home Assistant asks this phone on its own, every half
+    # hour. Set when the reporting shortcut is handed to it, because
+    # installing that shortcut is the whole of what the schedule
+    # needs — there is no second thing to set up.
+    auto: bool = False
 
     @property
     def trusted(self) -> bool:
@@ -114,7 +127,9 @@ class Device:
                 for one in raw.get("shortcuts", [])
             ][:MAX_REPORTED],
             reported_at=str(raw.get("reported_at", "")),
+            refused=_notes(raw.get("refused")),
             trouble=_clean(raw.get("trouble"), MAX_TROUBLE),
+            auto=bool(raw.get("auto", False)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -335,6 +350,18 @@ def _clean(value: Any, limit: int) -> str:
     return text.strip()[:limit]
 
 
+def _notes(value: Any) -> dict[str, str]:
+    """Refusals as they come back off disk: name to reason, cleaned."""
+    if not isinstance(value, dict):
+        return {}
+    kept: dict[str, str] = {}
+    for name, why in list(value.items())[:MAX_REFUSED]:
+        title = _clean(name, MAX_NAME)
+        if title:
+            kept[title] = _clean(why, MAX_TROUBLE)
+    return kept
+
+
 def _as_int(value: Any, fallback: int) -> int:
     try:
         return int(value)
@@ -450,19 +477,50 @@ class ShortcutStore:
         cleaned = [_clean(one, MAX_NAME) for one in names]
         device.shortcuts = [one for one in cleaned if one][:MAX_REPORTED]
         device.reported_at = _now()
+        # This event closes a run: every shortcut on the phone has
+        # already come past. A complaint about one that is no longer
+        # there is about something that cannot be put right.
+        kept = {one.casefold() for one in device.shortcuts}
+        device.refused = {
+            name: why for name, why in device.refused.items()
+            if name.casefold() in kept
+        }
         await self._save()
 
-    async def note_import(self, ident: str, trouble: str) -> None:
-        """Why the last shortcut from a phone was turned away.
+    async def note_refusal(self, ident: str, name: str, why: str) -> None:
+        """Why one shortcut off a phone could not be kept.
 
-        An empty note says the last one came through. The panel shows
-        this because the alternative is a phone that looks like it did
-        nothing: the shortcut there has no way to report back what
-        this end made of what it sent.
+        An empty reason clears the note: the shortcut came through
+        this time, and a complaint about something already put right
+        is worse than no complaint. The shortcut on the phone has no
+        way to report back what this end made of what it sent, so
+        this is the only place anybody finds out.
         """
         device = self._record(ident)
-        device.trouble = _clean(trouble, MAX_TROUBLE)
+        title = _clean(name, MAX_NAME)
+        if not title:
+            return
+        if why:
+            if (title not in device.refused
+                    and len(device.refused) >= MAX_REFUSED):
+                return
+            device.refused[title] = _clean(why, MAX_TROUBLE)
+        else:
+            device.refused.pop(title, None)
         await self._save()
+
+    async def set_auto(self, ident: str, auto: bool) -> None:
+        """Whether Home Assistant asks this phone on its own."""
+        device = self._record(ident)
+        if device.auto == auto:
+            return
+        device.auto = auto
+        await self._save()
+
+    def scheduled(self) -> list[str]:
+        """The phones that asked to be asked."""
+        return [one.id for one in self._devices.values()
+                if one.auto and one.trusted]
 
     async def mark_profile_sent(self, ident: str, name: str = "") -> None:
         self._record(ident, name).profile_at = _now()

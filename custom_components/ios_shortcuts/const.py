@@ -19,11 +19,9 @@ URL_STATUS = f"{URL_API}/status"
 # Safari and nowhere else.
 URL_INSTALL = f"{URL_API}/install"
 URL_DEVICES = f"{URL_API}/devices"
-# The shortcut that reports what is already on a phone.
+# The one shortcut: it walks everything on a phone and hands back
+# every shortcut that speaks to Home Assistant, whole.
 URL_INVENTORY = f"{URL_API}/inventory"
-# The shortcut that hands one of the phone's own shortcuts back, so
-# that it can be edited here rather than merely listed.
-URL_IMPORTER = f"{URL_API}/importer"
 # Asking a phone to run its reporting shortcut again.
 URL_REFRESH = f"{URL_API}/refresh"
 
@@ -37,7 +35,8 @@ REPORT_NAME = "Report my shortcuts"
 # phone reads it with Apple's own "Get My Shortcuts" and fires this,
 # through the companion app's authenticated connection.
 EVENT_INVENTORY = f"{DOMAIN}_inventory"
-# And the one that carries a whole shortcut back from the phone.
+# And the one it fires once per shortcut on the way, each carrying
+# that shortcut whole. The inventory event closes the run.
 EVENT_IMPORT = f"{DOMAIN}_import"
 
 # The trust check. A phone that completes a TLS handshake with a

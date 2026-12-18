@@ -40,7 +40,7 @@ from . import builder, page, profile, signing
 from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
     EVENT_INVENTORY, PROFILE_LINK_LIFETIME, REPORT_NAME, URL_API,
-    URL_DEVICES, URL_FILE, URL_IMPORTER, URL_INSTALL, URL_INVENTORY,
+    URL_DEVICES, URL_FILE, URL_INSTALL, URL_INVENTORY,
     URL_PROFILE, URL_REFRESH, URL_STATUS,
 )
 from .identity import Identity
@@ -67,12 +67,6 @@ CERTIFICATE_REQUIRED = (
     "Install and trust the signing certificate on your iPhone first. "
     "iOS refuses a shortcut whose signature it cannot check."
 )
-
-# What the import shortcut asks on the phone. It is written into the
-# shortcut rather than shown by the panel, so it stays in the one
-# language the shortcuts themselves are written in.
-CHOOSE_PROMPT = "Which shortcut should Home Assistant take a copy of?"
-
 
 def _part(request: web.Request, name: str) -> Any:
     """One piece of the loaded integration, or a plain 503.
@@ -184,9 +178,13 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
             # What that phone last reported is on it, if it ever has.
             "shortcuts": list(device.shortcuts) if device else [],
             "reported_at": device.reported_at if device else "",
-            # Why the last shortcut it handed over was turned away, if
-            # it was. The shortcut on the phone cannot say so itself.
+            # The ones it handed over that could not be kept, by name
+            # and reason. The shortcut on the phone cannot say so
+            # itself, so this is where anybody finds out.
+            "refused": dict(device.refused) if device else {},
             "trouble": device.trouble if device else "",
+            # Whether Home Assistant asks this one on its own.
+            "auto": bool(device.auto) if device else False,
         })
     # The ones that are ready first: on a phone, that is the one the
     # panel should be defaulting to.
@@ -339,6 +337,17 @@ class DeviceItemView(HomeAssistantView):
                 {"error": "No such phone is registered here."},
                 status_code=404)
 
+        # Turning the half-hourly ask off, or back on, is a change on
+        # its own: it says nothing about whether the root is trusted,
+        # so it is not made to travel with that answer.
+        if "auto" in body and "trusted" not in body:
+            store = _store(request)
+            wanted = bool(body.get("auto"))
+            await store.set_auto(ident, wanted)
+            record = store.device(ident)
+            return self.json(
+                record.to_dict() if record else {"id": ident, "auto": wanted})
+
         trusted = bool(body.get("trusted"))
         # The caller says how it knows; only the two answers this
         # integration recognises are kept.
@@ -474,13 +483,19 @@ class InventoryView(HomeAssistantView):
                 status=404, text="No such phone is registered here.")
 
         body = builder.plist_bytes(builder.shortcut_plist(
-            builder.inventory(
-                EVENT_INVENTORY, device_id, server_name(hass))))
+            builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
+                              server_name(hass))))
         try:
             signed = await signing.sign(body, _identity(request))
         except signing.SigningError as error:
             _LOGGER.error("Could not sign the inventory shortcut: %s", error)
             return web.Response(status=500, text=f"Signing failed: {error}")
+
+        # Taking this shortcut is the whole of setting the schedule
+        # up. There is no automation to write and nothing else to
+        # switch on: from here Home Assistant asks the phone itself,
+        # every half hour, until somebody says otherwise.
+        await store.set_auto(device_id, True)
 
         return web.Response(
             body=signed,
@@ -488,55 +503,6 @@ class InventoryView(HomeAssistantView):
                 "Content-Type": "application/octet-stream",
                 "Content-Disposition":
                     f'attachment; filename="{REPORT_NAME}.shortcut"',
-                "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-                "Cache-Control": "no-store",
-            },
-        )
-
-
-class ImporterView(HomeAssistantView):
-    """The shortcut that hands one of a phone's shortcuts back.
-
-    The reporting shortcut says which Home Assistant shortcuts are on
-    a phone. This one fetches a chosen one whole, so that it can be
-    edited here — including one built on the phone, which this end has
-    never seen, and one built by a version of this integration that
-    the Shortcuts app no longer recognises.
-    """
-
-    url = URL_IMPORTER
-    name = f"api:{DOMAIN}:importer"
-
-    async def get(self, request: web.Request) -> web.Response:
-        _require_admin(request)
-        hass: HomeAssistant = request.app[KEY_HASS]
-        store = _store(request)
-        if not store.certificate_installed:
-            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
-
-        device_id = request.query.get("device", "")
-        known = {one["id"]: one["name"] for one in phones(hass)}
-        if not DEVICE_PATTERN.match(device_id) or device_id not in known:
-            return web.Response(
-                status=404, text="No such phone is registered here.")
-
-        body = builder.plist_bytes(builder.shortcut_plist(
-            builder.importer(EVENT_IMPORT, device_id, CHOOSE_PROMPT,
-                             server_name(hass))))
-        try:
-            signed = await signing.sign(body, _identity(request))
-        except signing.SigningError as error:
-            _LOGGER.error("Could not sign the import shortcut: %s", error)
-            return web.Response(status=500, text=f"Signing failed: {error}")
-
-        return web.Response(
-            body=signed,
-            headers={
-                "Content-Type": "application/octet-stream",
-                "Content-Disposition":
-                    'attachment; filename="Send a shortcut to Home '
-                    'Assistant.shortcut"',
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'; sandbox",
                 "Cache-Control": "no-store",
@@ -804,5 +770,5 @@ def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
                  InstallView(), PreviewView(), InventoryView(),
-                 ImporterView(), RefreshView()):
+                 RefreshView()):
         hass.http.register_view(view)

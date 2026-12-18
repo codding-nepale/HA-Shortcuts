@@ -539,23 +539,26 @@ FOUND = "Home Assistant shortcuts"
 SOURCE = "shortcut source"
 
 
-def inventory(event: str, device: str,
+def inventory(event: str, carries: str, device: str,
               called: str = "") -> list[dict[str, Any]]:
-    """A shortcut that reports the Home Assistant shortcuts on a phone.
+    """The one shortcut: it hands every Home Assistant shortcut over.
 
     iOS offers nobody a list of the shortcuts installed on a device —
     not this integration, not any app. The one thing that can read
     that list is a shortcut, from inside the Shortcuts app, using
-    Apple's own "Get My Shortcuts". So the list is not fetched; it is
+    Apple's own "Get My Shortcuts". So nothing is fetched; it is
     reported, by a shortcut the phone runs.
 
-    It reports *only* the ones that speak to Home Assistant, and it
-    works that out on the phone rather than here. Each shortcut is
-    read as its own source — a property list, then JSON, both through
-    Apple's own conversions — and kept only if the Home Assistant
-    app's name appears somewhere inside it. A shortcut about somebody's
-    medication or their partner's birthday is looked at on the device,
-    found to be none of our business, and never named out loud.
+    It walks the whole list and, for each one, reads the shortcut as
+    its own source — a property list, then JSON, both through Apple's
+    own conversions. A shortcut that never mentions the Home Assistant
+    app is looked at on the device, found to be none of our business,
+    and left there without being named. One that does is sent back
+    whole, source and all, in an event of its own: Home Assistant does
+    the rest of the sorting at its end, where it can be looked at.
+
+    Nobody picks anything. There is no second shortcut to install and
+    no list to choose from — running this one is the whole of it.
 
     Every action names the one before it as its input. Order alone
     looked like enough and was not: the first build left those inputs
@@ -566,6 +569,8 @@ def inventory(event: str, device: str,
     source = str(uuid.uuid4())
     readable = str(uuid.uuid4())
     names = str(uuid.uuid4())
+    titled = str(uuid.uuid4())
+    whole = str(uuid.uuid4())
     joined = str(uuid.uuid4())
     encoded = str(uuid.uuid4())
     loop = str(uuid.uuid4())
@@ -585,6 +590,23 @@ def inventory(event: str, device: str,
         keep(SOURCE, action_output(readable, FILE_OUT)),
         when_contains(branch, variable(SOURCE, as_text=True), HA_APP),
         _named(variable(ITEM), names),
+        # The name and the source of this one, each base64 because a
+        # shortcut may be called anything at all and its source is a
+        # binary file. One event per shortcut: an event carrying the
+        # whole phone at once would be a single refusal for everybody.
+        _encoded(action_output(names, "Name"), titled),
+        _encoded(action_output(source, FILE_OUT), whole),
+        app_intent(FIRE_EVENT, {
+            "server": app_entity(SERVER_ID, called or HA_APP_NAME),
+            "eventName": carries,
+            "eventData": token_text([
+                '{"device": "', device, '", "name": "',
+                (titled, "Base64 Encoded"),
+                '", "source": "',
+                (whole, "Base64 Encoded"),
+                '"}',
+            ]),
+        }),
         add_to(FOUND, action_output(names, "Name")),
         closes("is.workflow.actions.conditional", branch),
         closes("is.workflow.actions.repeat.each", loop),
@@ -607,58 +629,6 @@ def inventory(event: str, device: str,
             "eventName": event,
             "eventData": token_text([
                 '{"device": "', device, '", "names": "',
-                (encoded, "Base64 Encoded"),
-                '"}',
-            ]),
-        }),
-    ]
-
-
-def importer(event: str, device: str, prompt: str,
-             called: str = "") -> list[dict[str, Any]]:
-    """A shortcut that hands one of the phone's shortcuts back.
-
-    The report says which Home Assistant shortcuts are on a phone.
-    This one goes and fetches a chosen one whole: its source, as the
-    Shortcuts app itself would export it, base64 so that a binary file
-    survives the trip through an event.
-
-    Home Assistant then reads it and keeps it as a recipe like any
-    other, which is the only way to edit a shortcut somebody built on
-    the phone. Nothing is taken without being picked: the choosing is
-    an action on the device, in front of whoever ran it.
-    """
-    listed = str(uuid.uuid4())
-    chosen = str(uuid.uuid4())
-    names = str(uuid.uuid4())
-    called_back = str(uuid.uuid4())
-    source = str(uuid.uuid4())
-    encoded = str(uuid.uuid4())
-    return [
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": listed},
-        },
-        {
-            "WFWorkflowActionIdentifier":
-                "is.workflow.actions.choosefromlist",
-            "WFWorkflowActionParameters": {
-                "UUID": chosen,
-                "WFInput": action_output(listed, "Shortcuts"),
-                "WFChooseFromListActionPrompt": prompt,
-            },
-        },
-        _named(action_output(chosen, "Chosen Item"), names),
-        _encoded(action_output(names, "Name"), called_back),
-        as_file(PLIST_FILE, action_output(chosen, "Chosen Item"), source),
-        _encoded(action_output(source, FILE_OUT), encoded),
-        app_intent(FIRE_EVENT, {
-            "server": app_entity(SERVER_ID, called or HA_APP_NAME),
-            "eventName": event,
-            "eventData": token_text([
-                '{"device": "', device, '", "name": "',
-                (called_back, "Base64 Encoded"),
-                '", "source": "',
                 (encoded, "Base64 Encoded"),
                 '"}',
             ]),

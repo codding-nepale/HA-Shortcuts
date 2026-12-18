@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Link zum Abhol-Kurzbefehl",
-      "description": "Gibt den Link zu einem Kurzbefehl zurück, der auf dem iPhone ausgeführt einen ausgewählten Kurzbefehl an Home Assistant übergibt, damit er hier bearbeitet werden kann.",
-      "fields": {
-        "device": {
-          "name": "Gerät",
-          "description": "Welches iPhone einen Kurzbefehl übergibt."
-        }
-      }
-    },
     "refresh": {
       "name": "Ein Telefon um einen neuen Bericht bitten",
       "description": "Legt auf dem iPhone eine Mitteilung ab, deren Tippen den Berichts-Kurzbefehl startet, damit die Liste hier aktuell bleibt. Von allein läuft auf dem Telefon nichts — getippt werden muss trotzdem.",

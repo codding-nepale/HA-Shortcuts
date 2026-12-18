@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Obtenir le lien du raccourci de récupération",
-      "description": "Renvoie le lien d'un raccourci qui, lancé sur l'iPhone, rend un raccourci choisi à Home Assistant pour qu'il soit modifiable ici.",
-      "fields": {
-        "device": {
-          "name": "Appareil",
-          "description": "Quel iPhone remet un raccourci."
-        }
-      }
-    },
     "refresh": {
       "name": "Demander un nouveau rapport à un téléphone",
       "description": "Dépose sur l'iPhone une notification dont la touche lance le raccourci de rapport, pour que la liste reste à jour ici. Rien ne démarre tout seul sur le téléphone : il faut encore toucher.",

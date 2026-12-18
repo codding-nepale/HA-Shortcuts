@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Pobierz odnośnik do skrótu pobierającego",
-      "description": "Zwraca odnośnik do skrótu, który uruchomiony na iPhonie oddaje wybrany skrót Home Assistantowi, by dało się go tu edytować.",
-      "fields": {
-        "device": {
-          "name": "Urządzenie",
-          "description": "Który iPhone oddaje skrót."
-        }
-      }
-    },
     "refresh": {
       "name": "Poproś telefon o nowy raport",
       "description": "Zostawia na iPhonie powiadomienie, którego dotknięcie uruchamia skrót raportujący, żeby lista tutaj była aktualna. Na telefonie nic nie uruchomi się samo — ktoś musi dotknąć.",

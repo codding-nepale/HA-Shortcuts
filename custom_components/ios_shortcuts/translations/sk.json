@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Získať odkaz na prenášaciu skratku",
-      "description": "Vráti odkaz na skratku, ktorá po spustení v iPhone odovzdá vybranú skratku Home Assistantovi, aby sa dala upraviť tu.",
-      "fields": {
-        "device": {
-          "name": "Zariadenie",
-          "description": "Ktorý iPhone skratku odovzdáva."
-        }
-      }
-    },
     "refresh": {
       "name": "Požiadať telefón o nový prehľad",
       "description": "Pošle na iPhone oznámenie, ktorého klepnutie spustí hlásiacu skratku, aby zoznam tu zostal aktuálny. Na telefóne sa samo nespustí nič — niekto musí klepnúť.",

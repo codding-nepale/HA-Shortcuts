@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Get a link to the fetching shortcut",
-      "description": "Returns a link to a shortcut that, when run on the iPhone, hands a chosen shortcut back to Home Assistant so that it can be edited here.",
-      "fields": {
-        "device": {
-          "name": "Device",
-          "description": "Which iPhone is handing a shortcut over."
-        }
-      }
-    },
     "refresh": {
       "name": "Ask a phone for a fresh report",
       "description": "Puts a notification on the iPhone whose tap runs the reporting shortcut, so the list here stays current. Nothing starts on the phone by itself — somebody still has to tap.",

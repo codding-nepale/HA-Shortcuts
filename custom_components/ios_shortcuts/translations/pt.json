@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Obter o link do atalho de recolha",
-      "description": "Devolve o link de um atalho que, executado no iPhone, entrega um atalho escolhido ao Home Assistant para que possa ser editado aqui.",
-      "fields": {
-        "device": {
-          "name": "Dispositivo",
-          "description": "Qual iPhone está a entregar o atalho."
-        }
-      }
-    },
     "refresh": {
       "name": "Pedir um relatório novo a um telefone",
       "description": "Coloca no iPhone uma notificação cujo toque executa o atalho de relatório, para que a lista aqui fique em dia. No telefone nada arranca sozinho: alguém tem de tocar.",

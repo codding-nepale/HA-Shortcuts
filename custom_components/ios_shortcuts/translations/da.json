@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Hent link til hentegenvejen",
-      "description": "Returnerer et link til en genvej, der kørt på iPhonen giver en valgt genvej tilbage til Home Assistant, så den kan redigeres her.",
-      "fields": {
-        "device": {
-          "name": "Enhed",
-          "description": "Hvilken iPhone der afleverer genvejen."
-        }
-      }
-    },
     "refresh": {
       "name": "Bed en telefon om en ny rapport",
       "description": "Lægger en notifikation på iPhonen, hvis tryk kører rapportgenvejen, så listen her holdes opdateret. Intet starter af sig selv på telefonen — nogen skal stadig trykke.",

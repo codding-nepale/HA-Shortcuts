@@ -15,8 +15,10 @@ import base64
 import logging
 import re
 from binascii import Error as BinasciiError
+from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 try:
     # Home Assistant swapped voluptuous for probatio along the way.
@@ -34,6 +36,7 @@ from homeassistant.core import (
     Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse,
 )
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -41,7 +44,7 @@ from homeassistant.loader import async_get_integration
 from . import api, identity as identity_module, prover, reader
 from .const import (
     DOMAIN, EVENT_IMPORT, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME,
-    PANEL, PANEL_DIR, URL_FILE, URL_IMPORTER, URL_INSTALL, URL_INVENTORY,
+    PANEL, PANEL_DIR, URL_FILE, URL_INSTALL, URL_INVENTORY,
 )
 from .store import Definition, InvalidDefinition, ShortcutStore
 
@@ -68,12 +71,6 @@ INVENTORY_LINK_SCHEMA = validation.Schema({
     validation.Required("device"): str,
 })
 
-SERVICE_IMPORTER_LINK = "importer_link"
-IMPORTER_LINK_SCHEMA = validation.Schema({
-    # Which phone is handing a shortcut over, for the same reason.
-    validation.Required("device"): str,
-})
-
 SERVICE_REFRESH = "refresh"
 REFRESH_SCHEMA = validation.Schema({
     # Which phone to ask for a fresh report.
@@ -81,6 +78,17 @@ REFRESH_SCHEMA = validation.Schema({
 })
 
 DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
+
+# How often a phone that took the reporting shortcut is asked again.
+# Half an hour is what the list is worth: long enough that the
+# notification is not a nuisance, short enough that an edit made on
+# the phone shows up here the same afternoon.
+REPORT_EVERY = timedelta(minutes=30)
+
+# And how many recipes a phone may fill this list with on its own.
+# The same number as the names one may report: a phone past it was
+# never going to have its list read by a person anyway.
+MAX_FROM_PHONE = 200
 
 # Names reported in one go, and how long one may be. The shortcut
 # sends what Apple's own action gave it; this end still decides what
@@ -100,6 +108,31 @@ MAX_NAME = 100
 # under, and the name of that field in the entry it keeps.
 MOBILE_APP = "mobile_app"
 REGISTERED_BY = "user_id"
+
+
+def _same(here: Definition, there: Definition) -> bool:
+    """Do these two recipes do the same thing?
+
+    Names and dates aside: what matters is whether installing one
+    would produce the shortcut the other already is.
+    """
+    return ([asdict(one) for one in here.steps]
+            == [asdict(one) for one in there.steps]
+            and [asdict(one) for one in here.questions]
+            == [asdict(one) for one in there.questions])
+
+
+def _edited_since(definition: Definition, device: Any) -> bool:
+    """Was this recipe touched here after that phone last reported?
+
+    Both dates are written by this server in the same format, so
+    comparing the strings compares the moments. A recipe with no
+    date, or a phone that has never reported, counts as not edited:
+    the phone's copy is then the only version anybody has.
+    """
+    touched = getattr(definition, "modified", "") or ""
+    reported = getattr(device, "reported_at", "") or ""
+    return bool(touched and reported and touched > reported)
 
 
 async def _administrator(hass: HomeAssistant, user_id: str | None) -> bool:
@@ -267,26 +300,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             "valid_seconds": LINK_LIFETIME,
         }
 
-    async def importer_link(call: ServiceCall) -> ServiceResponse:
-        """Return the link that installs the fetching shortcut.
-
-        The reporting shortcut says which Home Assistant shortcuts a
-        phone carries. This one goes and gets a chosen one whole, so
-        that it can be edited here instead of only listed.
-        """
-        if DOMAIN not in hass.data:
-            raise ServiceValidationError(
-                "The iOS Shortcuts integration is not loaded.")
-
-        device = call.data.get("device", "")
-        if not DEVICE_PATTERN.match(device):
-            raise ServiceValidationError(f"'{device}' is not a device id.")
-
-        return {
-            "link": await _signed(f"{URL_IMPORTER}?device={device}", call),
-            "valid_seconds": LINK_LIFETIME,
-        }
-
     async def refresh(call: ServiceCall) -> None:
         """Ask one phone to report what it carries, right now.
 
@@ -326,10 +339,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(
         DOMAIN, SERVICE_INVENTORY_LINK, inventory_link,
         schema=INVENTORY_LINK_SCHEMA,
-        supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(
-        DOMAIN, SERVICE_IMPORTER_LINK, importer_link,
-        schema=IMPORTER_LINK_SCHEMA,
         supports_response=SupportsResponse.ONLY)
     hass.services.async_register(
         DOMAIN, SERVICE_CERTIFICATE_LINK, certificate_link,
@@ -456,9 +465,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.warning(
                 "A shortcut was sent by an account that does not "
                 "administer this house, and was ignored")
-            await store.note_import(device, (
-                "Only an administrator can put a shortcut in the list "
-                "here."))
             return
 
         data = event.data if isinstance(event.data, dict) else {}
@@ -477,34 +483,61 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             read = reader.read(source)
         except reader.Unreadable as error:
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "The shortcut '%s' could not be read back: %s", name, error)
-            await store.note_import(device, f"{name} — {error}")
+            await store.note_refusal(device, name, str(error))
             return
 
-        # A second copy of a recipe already here helps nobody: the one
-        # that came back takes the place of the one it came from.
+        record = store.device(device)
+        held = store.all()
         existing = next(
-            (one for one in store.all()
+            (one for one in held
              if one.name.casefold() == name.casefold()), None)
+        # Every shortcut on the phone arrives on every report now, so
+        # a phone with hundreds of them would write hundreds of
+        # recipes without anybody choosing anything.
+        if existing is None and len(held) >= MAX_FROM_PHONE:
+            await store.note_refusal(device, name, (
+                f"There are already {MAX_FROM_PHONE} shortcuts here, "
+                "which is as many as this will keep."))
+            return
         definition = Definition.from_dict({
             "name": name,
             "steps": read["steps"],
             "questions": read["questions"],
         })
+
+        if existing is not None:
+            if _same(existing, definition):
+                # The phone is carrying exactly what is written here.
+                # Rewriting it would only move its modified date.
+                await store.note_refusal(device, name, "")
+                return
+            # Every shortcut comes past on every report, so a recipe
+            # edited here and not yet installed would be overwritten
+            # by the older copy still on the phone, silently, within
+            # the half hour. Whichever was touched last wins, and the
+            # other is named rather than lost.
+            if _edited_since(existing, record):
+                await store.note_refusal(device, name, (
+                    "Edited here since the phone last reported, so the "
+                    "copy on the phone was left alone. Install this one "
+                    "to put them back in step."))
+                return
+
         try:
             if existing is not None:
                 await store.replace(existing.id, definition)
             else:
                 await store.add(definition)
         except InvalidDefinition as error:
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "The shortcut '%s' came back in a shape this end will "
                 "not keep: %s", name, error)
-            await store.note_import(device, f"{name} — {error}")
+            await store.note_refusal(device, name, str(error))
             return
 
-        await store.note_import(device, "")
+        await store.note_refusal(device, name, "")
         _LOGGER.info(
             "Took a copy of '%s' from a phone%s", name,
             ", and it was built in an older format" if read["outdated"]
@@ -514,6 +547,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.bus.async_listen(EVENT_INVENTORY, reported))
     entry.async_on_unload(
         hass.bus.async_listen(EVENT_IMPORT, imported))
+
+    async def sweep(_now: Any) -> None:
+        """Ask every phone that took the shortcut, on the half hour.
+
+        The schedule is this integration's own. Taking the reporting
+        shortcut switches it on for that phone and the panel switches
+        it off again — there is no automation to write, nothing to
+        copy into a YAML file, and nothing that silently stops
+        working because somebody renamed something.
+
+        What goes out is a notification. Whoever is holding the phone
+        taps it, or does not; nothing here runs anything on an iPhone,
+        because nothing can.
+        """
+        for ident in store.scheduled():
+            try:
+                await api.nudge(hass, ident)
+            except api.Unreachable as missing:
+                _LOGGER.debug("Nothing to notify on %s: %s", ident, missing)
+            except Exception:  # noqa: BLE001 - a timer must not die here
+                _LOGGER.exception(
+                    "Could not ask %s for a report; will try again later",
+                    ident)
+
+    entry.async_on_unload(
+        async_track_time_interval(hass, sweep, REPORT_EVERY))
 
     api.register(hass)
 

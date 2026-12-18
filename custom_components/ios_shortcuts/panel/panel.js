@@ -86,11 +86,10 @@ const INVENTORY = "inventory";
 
 // And the one that brings a shortcut back off the phone, for the
 // same reason.
-const IMPORTER = "importer";
 
 // The two of them, wherever the difference does not matter: both are
 // built on demand, and both are about one phone.
-const PER_PHONE = new Set([INVENTORY, IMPORTER]);
+const PER_PHONE = new Set([INVENTORY]);
 
 // How long a fetched link is treated as still good. They last fifteen
 // minutes; ten leaves room for the trip through Safari.
@@ -243,6 +242,11 @@ const STYLE = `
              align-items: center; gap: 12px; flex-wrap: wrap; }
   label { display: block; margin: 12px 0 4px; font-size: .85rem;
           color: var(--secondary-text-color); }
+  /* A checkbox and its words on one line, which the rule above and
+     the one below would otherwise pull apart and stretch. */
+  label.toggle { display: flex; align-items: center; gap: 8px;
+          margin: 12px 0 0; cursor: pointer; }
+  label.toggle input { width: auto; padding: 0; margin: 0; }
   input, textarea, select { width: 100%; box-sizing: border-box; font: inherit;
           padding: 10px; border-radius: 8px; color: var(--primary-text-color);
           background: var(--secondary-background-color, #f5f5f5);
@@ -1746,127 +1750,100 @@ class IosShortcutsPanel extends HTMLElement {
     return card;
   }
 
-  /** Which recipe a reported name belongs to, if any.
+  /** The one row of buttons: make one, put the reporting shortcut on
+   *  the phone, ask it now.
    *
-   *  Importing a shortcut whose name is taken does not replace the
-   *  one already there: iOS keeps both and calls the newcomer
-   *  "Evening 2". So a trailing number is tried as well, or every
-   *  edit would lose its shortcut from this list. */
-  _behind(name) {
-    const folded = String(name).trim().toLowerCase();
-    const plain = folded.replace(/\s+\d+$/, "");
-    for (const item of this._items) {
-      const theirs = String(item.name || "").trim().toLowerCase();
-      if (theirs === folded || theirs === plain) return item;
-    }
-    return null;
-  }
-
-  /** The green line: which phone is ready, how that was established,
-   *  and the way to take it back.
-   *
-   *  Taking it back is a quiet button and not a red one. It undoes a
-   *  statement; it destroys nothing, and dressing it as a danger only
-   *  makes people afraid to correct a mistake. */
-
-  /** What the phone says it is carrying.
-   *
-   *  iOS shows nobody the list of shortcuts on a device — not this
-   *  integration, not any app, by design. The one thing allowed to
-   *  read it is a shortcut, from inside the Shortcuts app. So the
-   *  list is not fetched but reported: install this once, run it, and
-   *  the phone fires an event back with the names in it. Run it again
-   *  whenever the answer should be refreshed, by hand or from an
-   *  automation.
-   *
-   *  Everything here is drawn with textContent, which matters more in
-   *  this card than anywhere else on the page: these names were typed
-   *  on the phone and arrived over an event bus, so they are the one
-   *  thing on screen this end never chose. */
-  _reportCard(phone) {
+   *  There used to be a card above this listing what the phone was
+   *  carrying. It said the same thing twice: everything on the phone
+   *  that speaks to Home Assistant is in the list below, as a recipe
+   *  somebody can open. */
+  _actionsCard(phone) {
     const words = this._words;
     const card = this._node("div", { className: "card" });
-    card.append(this._node("h2", { text: words.on_this_phone }));
+    const holder = this._node("div");
+    const row = this._node("div", { className: "row" });
 
-    const names = Array.isArray(phone.shortcuts) ? phone.shortcuts : [];
-    const when = this._node("div", { className: "between" });
-    when.append(this._node("p", {
-      className: phone.reported_at ? "muted" : "",
-      text: phone.reported_at
-        ? `${words.reported} ${this._when(phone.reported_at)}`
-        : words.not_reported,
+    row.append(this._node("button", {
+      text: words.new_shortcut,
+      onClick: () => {
+        this._draft = this._blankDraft();
+        this._render();
+      },
     }));
-    // Only once the phone has the shortcut: before that there is
-    // nothing on it for the notification to open.
-    if (phone.reported_at) {
-      const again = this._node("button", {
-        className: "quiet",
-        text: this._nudging ? words.nudge_waiting : words.nudge_button,
-        onClick: () => this._nudge(phone),
-      });
-      again.disabled = this._nudging;
-      when.append(again);
+
+    if (phone) {
+      if (ON_APPLE_MOBILE) {
+        // Same detour as the certificate: a file fetched inside the
+        // app's web view arrives with a parameter the link was not
+        // signed for, and is refused.
+        row.append(this._opener(INVENTORY, holder, words.report_button));
+      } else {
+        row.append(this._node("button", {
+          className: "quiet",
+          text: words.report_button,
+          onClick: () => this._showLink(holder, INVENTORY, words.report_carry),
+        }));
+      }
+      if (phone.reported_at) {
+        const again = this._node("button", {
+          className: "quiet",
+          text: this._nudging ? words.nudge_waiting : words.nudge_button,
+          onClick: () => this._nudge(phone),
+        });
+        again.disabled = this._nudging;
+        row.append(again);
+      }
     }
-    card.append(when);
+
+    card.append(row);
+    card.append(holder);
+    if (phone) card.append(this._autoLine(phone));
     if (this._nudged) {
       card.append(this._node("p", { className: "muted", text: this._nudged }));
     }
-    if (phone.reported_at) {
-      card.append(this._node("p", { className: "muted", text: words.nudge_how }));
-    }
+    return card;
+  }
 
-    // What came back was turned away. The shortcut on the phone has
-    // no way to say so itself, so this is the only place it shows.
-    if (phone.trouble) {
-      card.append(this._node("p", {
-        className: "error", text: `${words.not_taken} ${phone.trouble}`,
-      }));
-    }
+  /** The half-hourly ask, and the way to stop it.
+   *
+   *  It switches itself on when the phone takes the shortcut, because
+   *  that is the only thing it needs. Somebody who would rather not
+   *  be asked turns it off here and nothing else changes. */
+  _autoLine(phone) {
+    const line = this._node("label", { className: "muted toggle" });
+    const box = this._node("input");
+    box.type = "checkbox";
+    box.checked = !!phone.auto;
+    box.addEventListener("change", () => this._try(async () => {
+      await this._hass.callApi(
+        "PUT", `ios_shortcuts/devices/${encodeURIComponent(phone.id)}`,
+        { auto: box.checked });
+      await this._refresh();
+    }));
+    line.append(box);
+    line.append(this._node("span", { text: this._words.auto_every }));
+    return line;
+  }
 
-    const strangers = [];
-    for (const name of names) {
-      const item = this._behind(name);
-      if (item) card.append(this._itemRow(item, words.update_on_phone));
-      else strangers.push(name);
-    }
+  /** The ones on the phone that could not be made into recipes.
+   *
+   *  Drawn with textContent, which matters more here than anywhere
+   *  else on the page: these names were typed on the phone and
+   *  arrived over an event bus, so they are the one thing on screen
+   *  this end never chose. */
+  _refusedCard(phone) {
+    const words = this._words;
+    const notes = Object.entries(phone?.refused || {});
+    if (!notes.length) return null;
 
-    if (strangers.length) {
-      // On the phone, talking to Home Assistant, and unknown here:
-      // either made on the phone or built by a server this is not.
-      card.append(this._node("p", { className: "muted", text: words.strangers }));
-      const list = this._node("ul", { className: "names" });
-      for (const name of strangers) {
-        list.append(this._node("li", { text: name }));
-      }
-      card.append(list);
-    } else if (phone.reported_at && !names.length) {
-      // Reported, and empty: a real answer, and a different one from
-      // never having asked.
-      card.append(this._node("p", { className: "muted", text: words.none_there }));
+    const card = this._node("div", { className: "card" });
+    card.append(this._node("p", { className: "muted", text: words.refused }));
+    for (const [name, why] of notes) {
+      const row = this._node("div", { className: "item" });
+      row.append(this._node("div", { text: name }));
+      row.append(this._node("div", { className: "muted", text: why }));
+      card.append(row);
     }
-
-    card.append(this._node("p", { className: "muted", text: words.report_how }));
-
-    const holder = this._node("div");
-    const row = this._node("div", { className: "row" });
-    if (ON_APPLE_MOBILE) {
-      row.append(this._opener(INVENTORY, holder, words.report_button));
-      row.append(this._opener(IMPORTER, holder, words.take_button));
-    } else {
-      row.append(this._node("button", {
-        className: "quiet",
-        text: words.report_button,
-        onClick: () => this._showLink(holder, INVENTORY, words.report_carry),
-      }));
-      row.append(this._node("button", {
-        className: "quiet",
-        text: words.take_button,
-        onClick: () => this._showLink(holder, IMPORTER, words.report_carry),
-      }));
-    }
-    card.append(row);
-    card.append(holder);
-    card.append(this._node("p", { className: "muted", text: words.take_how }));
     return card;
   }
 
@@ -2005,26 +1982,18 @@ class IosShortcutsPanel extends HTMLElement {
       root.append(this._banner(phone));
     }
 
-    // Only for a phone that can actually be asked: the card is about
-    // one device, and without one there is nothing to report on.
-    if (phone) root.append(this._reportCard(phone));
-
     if (this._draft) {
       root.append(this._editor());
     } else {
-      root.append(this._node("div", {
-        className: "card",
-        children: [this._node("button", {
-          text: words.new_shortcut,
-          onClick: () => {
-            this._draft = this._blankDraft();
-            this._render();
-          },
-        })],
-      }));
+      root.append(this._actionsCard(phone));
     }
 
     root.append(this._list());
+
+    // Last, and only when there is one: a complaint belongs after
+    // the thing it is about, not in front of it.
+    const refused = this._refusedCard(phone);
+    if (refused) root.append(refused);
   }
 }
 

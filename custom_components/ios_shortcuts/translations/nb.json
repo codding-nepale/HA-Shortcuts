@@ -42,16 +42,6 @@
         }
       }
     },
-    "importer_link": {
-      "name": "Hent lenke til hentesnarveien",
-      "description": "Returnerer en lenke til en snarvei som, kjørt på iPhonen, gir en valgt snarvei tilbake til Home Assistant slik at den kan redigeres her.",
-      "fields": {
-        "device": {
-          "name": "Enhet",
-          "description": "Hvilken iPhone som leverer snarveien."
-        }
-      }
-    },
     "refresh": {
       "name": "Be en telefon om en ny rapport",
       "description": "Legger en varsling på iPhonen, der trykket kjører rapportsnarveien, slik at lista her holdes oppdatert. Ingenting starter av seg selv på telefonen — noen må fortsatt trykke.",
