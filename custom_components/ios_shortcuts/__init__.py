@@ -76,6 +76,34 @@ DEVICE_PATTERN = re.compile(r"^[a-f0-9]{1,32}$")
 MAX_REPORTED_NAMES = 200
 MAX_REPORTED_BYTES = 40000
 
+# Where the companion app files the account a phone was registered
+# under, and the name of that field in the entry it keeps.
+MOBILE_APP = "mobile_app"
+REGISTERED_BY = "user_id"
+
+
+def _owner(hass: HomeAssistant, device_id: str) -> str | None:
+    """Which account the companion app registered that phone under.
+
+    The same value the app stamps on every event it relays, so it is
+    what a report can be measured against. None when the phone is
+    unknown, or was registered too long ago to have recorded one — in
+    which case there is nothing to measure against and the caller
+    should say so rather than guess.
+    """
+    from homeassistant.helpers import device_registry
+
+    device = device_registry.async_get(hass).async_get(device_id)
+    if device is None:
+        return None
+    for entry_id in device.config_entries:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is not None and entry.domain == MOBILE_APP:
+            registered = entry.data.get(REGISTERED_BY)
+            if registered:
+                return str(registered)
+    return None
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Declare the actions, even with no entry loaded.
@@ -252,6 +280,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # event cannot invent devices to fill the store with.
         if device not in {one["id"] for one in api.phones(hass)}:
             _LOGGER.debug("Inventory for an unknown phone, ignored")
+            return
+
+        # And only from whoever that phone belongs to. The event says
+        # which phone it is about, and nothing stops a phone saying
+        # the wrong one: in a house where several people carry the
+        # app, one of them could otherwise file a report in somebody
+        # else's name. The app stamps every event it relays with the
+        # account that registered the phone it came from, so the two
+        # have to agree.
+        owner = _owner(hass, device)
+        if owner is None:
+            _LOGGER.warning(
+                "No account is recorded against that phone, so its "
+                "inventory report could not be checked and was ignored")
+            return
+        if event.context.user_id != owner:
+            _LOGGER.warning(
+                "An inventory report named a phone it did not come from, "
+                "and was ignored")
             return
 
         packed = str(data.get("names", ""))[:MAX_REPORTED_BYTES]
