@@ -385,5 +385,7 @@ committed here, and documented here.
   [johnpc/shortcuts](https://github.com/johnpc/shortcuts); none of its
   code is used here.
 - Apple, iOS, iPhone, Siri and Shortcuts are trademarks of Apple Inc.
-  This project is not affiliated with Apple. The icon is an original
-  drawing, not Apple's artwork.
+  This project is not affiliated with Apple, and is not endorsed by
+  Apple. The icon is the Shortcuts app's own, shown to say which app
+  this works with — Apple's artwork, not ours, used for that and
+  nothing else.
