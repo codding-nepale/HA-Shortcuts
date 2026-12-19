@@ -3116,6 +3116,17 @@ class IosShortcutsPanel extends HTMLElement {
         text: `${words.behind_all} (${waiting.length})`,
         onClick: (event) => hand(waiting[0], event.currentTarget),
       }));
+      // The address that asks the phone to run a shortcut, for
+      // whoever wants to start this from somewhere that is not Home
+      // Assistant. It carries no account, so it is shown rather than
+      // hidden: what it can do is put one notification on one phone.
+      const address = this._status?.webhook;
+      if (address) {
+        const line = this._node("div", { className: "setting-row" });
+        line.append(this._node("label", { text: words.behind_webhook }));
+        line.append(this._node("code", { text: address }));
+        card.append(line);
+      }
       card.append(holder);
       return card;
     }

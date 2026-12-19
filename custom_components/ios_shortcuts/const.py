@@ -27,6 +27,9 @@ URL_REFRESH = f"{URL_API}/refresh"
 # The shortcut that brings a phone up to date: it deletes the old
 # copies, opens each new one's link in turn, and deletes itself.
 URL_REPLACE = f"{URL_API}/replace"
+# What the one shortcut on the phone reads when it is handed a
+# link: a line per shortcut waiting for it, name and address.
+URL_PENDING = f"{URL_API}/pending"
 
 # What the reporting shortcut is called once it lands on a phone. It
 # is the download's filename, which is where iOS takes the name from,

@@ -1592,6 +1592,87 @@ def apple_intent(identifier: str,
     }
 
 
+# What a shortcut was handed when it was launched. A notification can
+# carry one through `shortcuts://run-shortcut?name=...&input=...`,
+# which is how this end asks a phone to do something it was not
+# already carrying instructions for.
+SHORTCUT_INPUT = {"Value": {"Type": "ExtensionInput"},
+                  "WFSerializationType": "WFTextTokenAttachment"}
+
+# How the list of work arrives: one shortcut per line, its name and
+# its link either side of a tab. Both are chosen for being characters
+# no shortcut name contains.
+LINE_BREAK = "New Lines"
+COLUMN = "\t"
+
+
+def _fenced(attached: dict[str, Any]) -> dict[str, Any]:
+    """A name read from somewhere, fenced for comparison."""
+    return {
+        "Value": {
+            "string": FENCE + "\ufffc" + FENCE,
+            "attachmentsByRange": {f"{{{len(FENCE)}, 1}}": attached["Value"]},
+        },
+        "WFSerializationType": "WFTextTokenString",
+    }
+
+
+def _wanted(name: Any, identifier: str) -> dict[str, Any]:
+    """The name being looked for, whether it is known here or not."""
+    held = (text(FENCE + name + FENCE) if isinstance(name, str)
+            else _fenced(name))
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+        "WFWorkflowActionParameters": {
+            "WFTextActionText": held,
+            "UUID": identifier,
+        },
+    }
+
+
+def _fetch(url: dict[str, Any], identifier: str) -> dict[str, Any]:
+    """Read what is at an address."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+        "WFWorkflowActionParameters": {
+            "UUID": identifier,
+            "WFHTTPMethod": "GET",
+            "WFURL": url,
+        },
+    }
+
+
+def _split(source: dict[str, Any], identifier: str,
+           separator: str = LINE_BREAK,
+           custom: str = "") -> dict[str, Any]:
+    """Cut text into a list."""
+    parameters: dict[str, Any] = {
+        "UUID": identifier,
+        "text": source,
+        "WFTextSeparator": separator,
+    }
+    if custom:
+        parameters["WFTextCustomSeparator"] = text(custom)
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.text.split",
+        "WFWorkflowActionParameters": parameters,
+    }
+
+
+def _item(source: dict[str, Any], index: int,
+          identifier: str) -> dict[str, Any]:
+    """One item out of a list, counted from one as the app counts."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.getitemfromlist",
+        "WFWorkflowActionParameters": {
+            "UUID": identifier,
+            "WFInput": source,
+            "WFItemSpecifier": "Item At Index",
+            "WFItemIndex": index,
+        },
+    }
+
+
 def _sweep(names: list[str], bucket: str) -> list[dict[str, Any]]:
     """Gather every shortcut with one of these names, then delete them.
 
@@ -1718,7 +1799,7 @@ def _named_text(name: str, identifier: str) -> dict[str, Any]:
     }
 
 
-def _drop(name: str, among: dict[str, Any],
+def _drop(name: Any, among: dict[str, Any],
           remember: str = "") -> list[dict[str, Any]]:
     """Delete the one shortcut of that name, out of a list in hand.
 
@@ -1734,7 +1815,7 @@ def _drop(name: str, among: dict[str, Any],
         inside.append(keep(remember, _property(FOLDER_OF)))
     inside.append(apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}))
     return [
-        _named_text(name, wanted),
+        _wanted(name, wanted),
         for_each(loop, among),
         _named(variable(ITEM), named),
         when_contains(
@@ -1746,7 +1827,7 @@ def _drop(name: str, among: dict[str, Any],
     ]
 
 
-def _refile(name: str, folder: str) -> list[dict[str, Any]]:
+def _refile(name: Any, folder: str) -> list[dict[str, Any]]:
     """Put the shortcut that just arrived back where the old one was.
 
     The list is read again here, and has to be: what is being looked
@@ -1760,7 +1841,7 @@ def _refile(name: str, folder: str) -> list[dict[str, Any]]:
     branch = str(uuid.uuid4())
     held = str(uuid.uuid4())
     return [
-        _named_text(name, wanted),
+        _wanted(name, wanted),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
             "WFWorkflowActionParameters": {"UUID": listed},
@@ -1826,6 +1907,64 @@ def replacer(names: list[str], links: list[str], myself: str,
         done.extend(_refile(name, FOLDER_HELD))
     done.extend(_drop(myself, among))
     return done
+
+
+def catchup(language: str = "") -> list[dict[str, Any]]:
+    """What the reporting shortcut does when it is handed a link.
+
+    Run by its automation in the middle of the night it is handed
+    nothing, reports, and stops. Run from a button here, it is handed
+    one short address and does the rest: behind that address is a line
+    per shortcut — its name, a tab, and a link to the file.
+
+    For each line it reads the old copy's folder, deletes it, opens
+    the new one, waits for the person to add it, and puts it back in
+    the folder the old one was in. iOS asks before adding every single
+    shortcut and nothing can spare anybody that; what this spares them
+    is doing it from a browser, one trip at a time.
+
+    The list of what is on the phone is taken once and not read again
+    inside the loop, for the same reason as everywhere else here: the
+    copy added on one turn shares its name with the one deleted on
+    that turn.
+    """
+    branch = str(uuid.uuid4())
+    fetched = str(uuid.uuid4())
+    lines = str(uuid.uuid4())
+    listed = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
+    parts = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    linked = str(uuid.uuid4())
+    held = "All my shortcuts"
+    name_of = action_output(named, "Item from List")
+    return [
+        _when_any(branch, SHORTCUT_INPUT),
+        _note(replace_note(language), str(uuid.uuid4())),
+        _fetch(SHORTCUT_INPUT, fetched),
+        _split(action_output(fetched, "Contents of URL"), lines),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        keep(held, action_output(listed, "Shortcuts")),
+        for_each(loop, action_output(lines, "Split Text")),
+        _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
+        _item(action_output(parts, "Split Text"), 1, named),
+        _item(action_output(parts, "Split Text"), 2, linked),
+        *_drop(name_of, variable(held), remember=FOLDER_HELD),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
+            "WFWorkflowActionParameters": {
+                "UUID": str(uuid.uuid4()),
+                "WFInput": action_output(linked, "Item from List"),
+            },
+        },
+        _wait(),
+        *_refile(name_of, FOLDER_HELD),
+        closes("is.workflow.actions.repeat.each", loop),
+        closes("is.workflow.actions.conditional", branch),
+    ]
 
 
 def plist_bytes(content: dict[str, Any]) -> bytes:

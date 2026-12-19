@@ -1,14 +1,20 @@
 {
   "domain": "ios_shortcuts",
   "name": "iOS Shortcuts",
-  "version": "0.19.0",
+  "version": "0.21.0",
   "documentation": "https://github.com/codding-nepale/HA-Shortcuts",
   "issue_tracker": "https://github.com/codding-nepale/HA-Shortcuts/issues",
   "codeowners": [],
   "config_flow": true,
   "integration_type": "service",
   "iot_class": "local_push",
-  "dependencies": ["http", "mobile_app"],
-  "after_dependencies": ["zeroconf"],
+  "dependencies": [
+    "http",
+    "mobile_app",
+    "webhook"
+  ],
+  "after_dependencies": [
+    "zeroconf"
+  ],
   "requirements": []
 }

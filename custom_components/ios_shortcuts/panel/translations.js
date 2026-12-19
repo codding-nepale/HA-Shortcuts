@@ -3,6 +3,23 @@
 // across languages at a glance.
 
 export const STRINGS = {
+  "behind_webhook": {
+    "en": "Address that asks the phone to run its reporting shortcut",
+    "fr": "Adresse qui demande au téléphone de lancer son raccourci de rapport",
+    "de": "Adresse, die das Telefon bittet, seinen Berichts-Kurzbefehl auszuführen",
+    "es": "Dirección que pide al teléfono ejecutar su atajo de informe",
+    "it": "Indirizzo che chiede al telefono di eseguire il suo comando di rapporto",
+    "nl": "Adres dat de telefoon vraagt zijn rapportage-opdracht uit te voeren",
+    "pt": "Endereço que pede ao telemóvel para executar o seu atalho de relatório",
+    "pl": "Adres, który prosi telefon o uruchomienie skrótu raportującego",
+    "cs": "Adresa, která telefon požádá o spuštění jeho hlásicí zkratky",
+    "sk": "Adresa, ktorá telefón požiada o spustenie jeho hlásiacej skratky",
+    "da": "Adresse, der beder telefonen køre sin rapportgenvej",
+    "nb": "Adresse som ber telefonen kjøre rapportsnarveien sin",
+    "sv": "Adress som ber telefonen köra sin rapportgenväg",
+    "ru": "Адрес, который просит телефон запустить команду отчёта",
+    "zh-Hans": "请求手机运行其汇报快捷指令的地址"
+  },
   "behind_send": {
     "en": "Send it to the phone",
     "fr": "L'envoyer au téléphone",

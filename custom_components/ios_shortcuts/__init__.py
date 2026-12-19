@@ -32,6 +32,7 @@ from homeassistant.components import panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import (
     Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse,
 )
@@ -43,13 +44,21 @@ from homeassistant.loader import async_get_integration
 from . import api, identity as identity_module, prover, reader
 from .const import (
     DOMAIN, EVENT_IMPORT, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME,
-    PANEL, PANEL_DIR, URL_INSTALL, URL_INVENTORY, URL_REPLACE,
+    PANEL, PANEL_DIR, REPORT_NAME, URL_INSTALL, URL_INVENTORY,
+    URL_PENDING, URL_REPLACE,
 )
 from .store import Definition, InvalidDefinition, ShortcutStore
 
 _LOGGER = logging.getLogger(__name__)
 
 STATIC_PATH = f"/{DOMAIN}_static"
+
+# What this integration puts in the entity registry: a button
+# per phone, so that updating one is a thing a dashboard can do.
+PLATFORMS = [Platform.BUTTON]
+
+# Where the webhook identifier is kept once minted.
+CONF_WEBHOOK_ID = "webhook_id"
 
 SERVICE_LINK = "link"
 LINK_SCHEMA = validation.Schema({
@@ -379,7 +388,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
         asked = str(call.data.get("language", ""))
         spoken = f"?lang={asked}" if LANGUAGE_PATTERN.match(asked) else ""
-        link = await _signed(f"{URL_REPLACE}{spoken}", call)
+        # The address the shortcut on the phone will read: one line
+        # per shortcut waiting for it. Short enough to travel in a
+        # notification, which the list itself would not be.
+        link = await _signed(URL_PENDING, call)
         try:
             await api.offer(hass, device, link)
         except api.Unreachable as missing:
@@ -667,12 +679,84 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config={},
         embed_iframe=False,
     )
+
+    # A way in that carries no account at all: one address, kept
+    # secret by being unguessable, whose only power is to put a
+    # notification on a phone asking it to run a shortcut by name.
+    # Nothing is installed by it and nothing is read out of it — the
+    # whole of what it can do is make a phone offer to run something
+    # that is already on it.
+    await _webhook(hass, entry)
+
+    # One button per phone, for the dashboards and the automations:
+    # everything else this integration offers needs somebody standing
+    # in the panel.
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    from homeassistant.components import frontend
+async def _webhook(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Register the address that asks a phone to run a shortcut.
 
+    The identifier is minted once and kept in the config entry, so
+    that an automation written against it keeps working across
+    restarts. Anybody holding it can make one phone show one
+    notification; that is the whole of the authority being handed
+    out, which is why it is allowed to travel without an account.
+    """
+    from homeassistant.components import webhook
+
+    ident = entry.data.get(CONF_WEBHOOK_ID)
+    if not ident:
+        ident = webhook.async_generate_id()
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_WEBHOOK_ID: ident})
+
+    async def asked(hass_: HomeAssistant, webhook_id: str,
+                    request: Any) -> None:
+        """Ask one phone to run one shortcut."""
+        said: dict[str, Any] = {}
+        if request.body_exists:
+            try:
+                said = await request.json()
+            except ValueError:
+                said = {}
+        if not isinstance(said, dict):
+            said = {}
+        for key in ("device", "shortcut"):
+            if key in request.query:
+                said[key] = request.query[key]
+
+        known = {one["id"]: one["name"] for one in api.phones(hass_)}
+        device = str(said.get("device", "")).strip()
+        if not device:
+            # One phone in the house is the ordinary case, and asking
+            # an automation to name it would be asking for nothing.
+            device = next(iter(known), "")
+        if device not in known:
+            _LOGGER.warning(
+                "A webhook asked for a phone this does not know")
+            return
+
+        name = str(said.get("shortcut", "")).strip() or REPORT_NAME
+        try:
+            await api.nudge(hass_, device, name)
+        except api.Unreachable as missing:
+            _LOGGER.warning("The webhook could not reach that phone: %s",
+                            missing)
+
+    webhook.async_register(
+        hass, DOMAIN, "iOS Shortcuts", ident, asked,
+        allowed_methods=["POST", "PUT", "GET"])
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    from homeassistant.components import frontend, webhook
+
+    ident = entry.data.get(CONF_WEBHOOK_ID)
+    if ident:
+        webhook.async_unregister(hass, ident)
+    await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     frontend.async_remove_panel(hass, PANEL)
     data = hass.data.get(DOMAIN, {})
     data.pop("store", None)

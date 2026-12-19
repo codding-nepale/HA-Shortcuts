@@ -41,7 +41,8 @@ from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
     EVENT_INVENTORY, LINK_LIFETIME, PROFILE_LINK_LIFETIME, REPLACE_NAME,
     REPORT_NAME, URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
-    URL_INVENTORY, URL_PROFILE, URL_REFRESH, URL_REPLACE, URL_STATUS,
+    URL_INVENTORY, URL_PENDING, URL_PROFILE, URL_REFRESH,
+    URL_REPLACE, URL_STATUS,
 )
 from .identity import Identity
 from .store import (
@@ -166,6 +167,23 @@ def phones(hass: HomeAssistant) -> list[dict[str, str]]:
         })
     found.sort(key=lambda one: one["name"].lower())
     return found
+
+
+def _webhook_url(hass: HomeAssistant) -> str:
+    """Where the asking address lives, as somebody would paste it."""
+    from homeassistant.components import webhook
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    ident = entries[0].data.get("webhook_id") if entries else None
+    if not ident:
+        return ""
+    try:
+        return webhook.async_generate_url(hass, ident)
+    except NoURLAvailableError:
+        # An instance with no address of its own cannot say where its
+        # own webhook is. That is a thing to leave blank, not a thing
+        # to fail a page over.
+        return ""
 
 
 def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
@@ -331,6 +349,11 @@ class StatusView(HomeAssistantView):
             "profile_url": URL_PROFILE,
             "shortcuts": len(store.all()),
             "devices": _merged(request.app[KEY_HASS], store),
+            # The address that asks a phone to run a shortcut. Shown
+            # so that somebody writing an automation elsewhere can
+            # copy it; it carries no account, so it is only as secret
+            # as wherever they paste it.
+            "webhook": _webhook_url(request.app[KEY_HASS]),
             # Where the panel should knock to find out whether this
             # phone trusts the root. Absent when this installation
             # predates the check and cannot mint its certificate.
@@ -516,6 +539,59 @@ class FileView(HomeAssistantView):
         )
 
 
+class PendingView(HomeAssistantView):
+    """What is waiting for this phone, as plain lines of text.
+
+    Read by the shortcut on the phone when it is handed this address,
+    which is the whole of how a button here becomes work there. One
+    line per shortcut: its name, a tab, and a link to its file.
+
+    The links are minted here and live fifteen minutes, so the page is
+    an answer to a question asked a moment ago rather than a key left
+    lying about.
+    """
+
+    url = URL_PENDING
+    name = f"api:{DOMAIN}:pending"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        store = _store(request)
+        if not store.certificate_installed:
+            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
+
+        lines = []
+        for one in store.all():
+            if not one.awaiting_phone:
+                continue
+            try:
+                link = async_sign_path(
+                    hass, file_path(one.id, one.name),
+                    timedelta(seconds=LINK_LIFETIME),
+                    refresh_token_id=_refresh_token_id(request))
+            except ValueError as error:
+                _LOGGER.error("Could not sign a shortcut link: %s", error)
+                return web.Response(
+                    status=500,
+                    text="Home Assistant would not sign the links.")
+            # A name with a tab or a newline in it would make two
+            # lines out of one. Neither survives the filename rules,
+            # but the list is written here, not there.
+            clean = one.name.replace("\t", " ").replace("\n", " ")
+            lines.append(f"{clean}\t{link}")
+
+        return web.Response(
+            text="\n".join(lines),
+            headers={
+                "Content-Type": "text/plain; charset=utf-8",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Cache-Control": "no-store",
+            },
+        )
+
+
 class ReplaceView(HomeAssistantView):
     """The shortcut that brings a phone up to date in one run.
 
@@ -619,7 +695,12 @@ class InventoryView(HomeAssistantView):
 
         body = builder.plist_bytes(builder.shortcut_plist(
             builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass), _spoken(request, hass)),
+                              server_name(hass), _spoken(request, hass))
+            # One shortcut on the phone, not two: handed a link it
+            # also brings everything else up to date, and handed
+            # nothing — which is what its nightly automation hands
+            # it — it just reports.
+            + builder.catchup(_spoken(request, hass)),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
@@ -714,7 +795,8 @@ class Unreachable(Exception):
     """No notification can be delivered to that phone."""
 
 
-async def nudge(hass: HomeAssistant, device_id: str) -> None:
+async def nudge(hass: HomeAssistant, device_id: str,
+                shortcut: str = REPORT_NAME) -> None:
     """Put the tap-to-report notification on one phone.
 
     Home Assistant cannot run anything on an iPhone, and nothing it
@@ -742,54 +824,55 @@ async def nudge(hass: HomeAssistant, device_id: str) -> None:
             # Apple's own scheme for running a shortcut by name. The
             # app hands a link it cannot open itself to iOS, which is
             # exactly what is wanted here.
-            "url": f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}",
+            "url": f"shortcuts://run-shortcut?name={quote(shortcut)}",
             "push": {"interruption-level": "passive"},
         },
     }, blocking=True)
 
 
 OFFER = {
-    "en": ("iOS Shortcuts", "Tap to update the shortcuts on this phone."),
+    "en": ("iOS Shortcuts",
+           "Tap to update this phone's shortcuts. You confirm each one."),
     "fr": ("Raccourcis iOS",
-           "Touchez pour mettre à jour les raccourcis de ce téléphone."),
+           "Touchez pour mettre à jour les raccourcis. Vous validez chacun."),
     "de": ("iOS-Kurzbefehle",
-           "Tippen, um die Kurzbefehle auf diesem Telefon zu aktualisieren."),
+           "Tippen zum Aktualisieren. Jeden bestätigen Sie selbst."),
     "es": ("Atajos de iOS",
-           "Toca para actualizar los atajos de este teléfono."),
+           "Toca para actualizar los atajos. Confirmas cada uno."),
     "it": ("Comandi rapidi iOS",
-           "Tocca per aggiornare i comandi rapidi di questo telefono."),
+           "Tocca per aggiornare i comandi rapidi. Confermi ognuno."),
     "nl": ("iOS-opdrachten",
-           "Tik om de opdrachten op deze telefoon bij te werken."),
+           "Tik om bij te werken. Elke opdracht bevestig je zelf."),
     "pt": ("Atalhos do iOS",
-           "Toque para atualizar os atalhos deste telefone."),
+           "Toque para atualizar os atalhos. Confirma cada um."),
     "pl": ("Skróty iOS",
-           "Dotknij, aby zaktualizować skróty w tym telefonie."),
+           "Dotknij, aby zaktualizować skróty. Każdy potwierdzasz sam."),
     "cs": ("Zkratky iOS",
-           "Klepnutím aktualizujete zkratky v tomto telefonu."),
+           "Klepnutím aktualizujete zkratky. Každou potvrdíte sami."),
     "sk": ("Skratky iOS",
-           "Klepnutím aktualizujete skratky v tomto telefóne."),
+           "Klepnutím aktualizujete skratky. Každú potvrdíte sami."),
     "da": ("iOS-genveje",
-           "Tryk for at opdatere genvejene på denne telefon."),
+           "Tryk for at opdatere genvejene. Du bekræfter hver enkelt."),
     "nb": ("iOS-snarveier",
-           "Trykk for å oppdatere snarveiene på denne telefonen."),
+           "Trykk for å oppdatere snarveiene. Du bekrefter hver enkelt."),
     "sv": ("iOS-genvägar",
-           "Tryck för att uppdatera genvägarna i den här telefonen."),
+           "Tryck för att uppdatera genvägarna. Du bekräftar varje."),
     "ru": ("Команды iOS",
-           "Нажмите, чтобы обновить команды на этом телефоне."),
-    "zh-Hans": ("iOS 快捷指令", "点按以更新这台手机上的快捷指令。"),
+           "Нажмите, чтобы обновить команды. Каждую подтверждаете вы."),
+    "zh-Hans": ("iOS 快捷指令", "点按以更新快捷指令。每一个都由你确认。"),
 }
 
 
 async def offer(hass: HomeAssistant, device_id: str, link: str) -> None:
-    """Put the catching-up shortcut on one phone, by notification.
+    """Ask one phone to run its shortcut, and hand it the work.
 
-    The panel's own button wants the phone in your hand; this one does
-    not. Home Assistant puts a notification there whose tap opens the
-    link — the shortcut that deletes the old copies, offers the new
-    ones, and files them back where they were.
+    The phone already carries the one shortcut this integration
+    installs. The notification does not install anything: its tap runs
+    that shortcut and passes it this address, behind which is the list
+    of what has changed here. The shortcut does the rest.
 
-    The link is minted by the caller and lives fifteen minutes, so a
-    notification left unread until morning is one that does nothing
+    The address is minted by the caller and lives fifteen minutes, so
+    a notification left unread until morning is one that does nothing
     rather than a door left open all night.
     """
     service = _notifier(hass, device_id)
@@ -807,7 +890,13 @@ async def offer(hass: HomeAssistant, device_id: str, link: str) -> None:
         "title": title,
         "message": message,
         "data": {
-            "url": link,
+            # Apple's own scheme for running a shortcut by name, with
+            # what it should work on. Everything the phone needs is in
+            # this one short address; the list itself is fetched by
+            # the shortcut, because a push notification carries about
+            # four kilobytes and thirteen signed links are more.
+            "url": (f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}"
+                    f"&input={quote(link, safe='')}"),
             # Louder than the reporting nudge: this one answers a
             # button somebody just pressed, and it expires.
             "push": {"interruption-level": "active"},
@@ -970,5 +1059,5 @@ def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
                  InstallView(), PreviewView(), InventoryView(),
-                 ReplaceView(), RefreshView()):
+                 ReplaceView(), PendingView(), RefreshView()):
         hass.http.register_view(view)
