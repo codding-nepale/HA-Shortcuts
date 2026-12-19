@@ -1970,10 +1970,6 @@ IOS_COPY = " 2"
 # made. The marked copy is swept up on the next run.
 STEPPED_ASIDE = " \u27f2"
 
-# Where those are gathered before going, so that a whole run's worth
-# is one deletion and one question rather than one of each per
-# shortcut.
-DOOMED = "Old copies"
 
 
 # The variable holding the name being put right, while the library
@@ -1994,22 +1990,26 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
     Two kinds of mess, and the server names both rather than leaving
     the phone to work them out from a suffix:
 
-    A line with a tab is a numbered copy and the name it should take.
-    iOS names a copy after the name it could not use, so installing
-    by hand leaves "Evening" and "Evening 2" side by side, with the
-    old one holding the name every report describes. The new one is
-    moved into the old one's folder, the old one is swept up, and the
-    new one takes the name.
+    A line with something after the tab is a numbered copy and the
+    name it should take. iOS names a copy after the name it could not
+    use, so installing by hand leaves "Evening" and "Evening 2" side
+    by side, with the old one holding the name every report
+    describes. The new one takes the old one's folder, the old one
+    goes, and then — only then, because a name cannot be taken while
+    something else holds it — the new one takes the name.
 
-    A line without one is a name that may be wearing the mark this
-    puts on a copy it is about to replace. If the replacement
-    arrived, the marked one goes; if the add was refused, it takes
-    its name back and nothing was lost.
+    A line with nothing after the tab is a name that may be wearing
+    the mark this puts on a copy it is about to replace. If the
+    replacement arrived, the marked one goes; if the add was refused,
+    it takes its name back and nothing was lost.
 
-    Deleting is gathered to the end so that a run asks once rather
-    than once per shortcut, and the renaming comes after the
-    deleting: a name cannot be taken while something else still
-    holds it, or iOS numbers the copy all over again.
+    Each deletion is its own, where once they were gathered into one
+    list and deleted together. That asked one question instead of
+    several, and it also meant handing the delete action a variable
+    that does not exist on a run with nothing to delete — at which
+    the Shortcuts app stops and asks which shortcut is meant. A
+    question per shortcut is better than a question nobody can
+    answer.
     """
     told = str(uuid.uuid4())
     lines = str(uuid.uuid4())
@@ -2019,11 +2019,9 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
     parts = str(uuid.uuid4())
     numbered = str(uuid.uuid4())
     plain = str(uuid.uuid4())
-    paired = str(uuid.uuid4())
     marked = str(uuid.uuid4())
     landed = str(uuid.uuid4())
     missing = str(uuid.uuid4())
-    anything = str(uuid.uuid4())
     held = str(uuid.uuid4())
     wanted = variable(BEING_REPLACED)
     its_name = variable(SHOULD_BE)
@@ -2039,67 +2037,56 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
             keep(SHOULD_BE, action_output(plain, "Item from List")),
         ]
 
-    return [
-        _fetch(text(finish), told),
-        _split(action_output(told, "Contents of URL"), lines),
-
-        # 1 — a numbered copy takes the folder of the one it replaces,
-        #     and that one joins the bucket. A line with nothing after
-        #     the tab leaves the second half empty, which matches
-        #     nothing, which is how a bare name is ignored here.
-        *each(first),
-        *_over(its_name, [
-            keep(FOLDER_HELD, _property(FOLDER_OF)),
-            add_to(DOOMED, variable(ITEM)),
-            *_note_down(ARRIVED, YES),
-        ]),
-        when_is(paired, variable(ARRIVED), YES),
-        *_over(wanted, [
-            _when_any(held, variable(FOLDER_HELD)),
+    def move_into(folder: str) -> list[dict[str, Any]]:
+        """Put the one in hand in that folder, if there is one."""
+        return [
+            _when_any(folder, variable(FOLDER_HELD)),
             apple_intent(MOVE_SHORTCUT, {
                 "folder": variable(FOLDER_HELD),
                 "shortcuts": variable(ITEM),
             }),
-            closes("is.workflow.actions.conditional", held),
+            closes("is.workflow.actions.conditional", folder),
+        ]
+
+    return [
+        _fetch(text(finish), told),
+        _split(action_output(told, "Contents of URL"), lines),
+
+        # 1 — the numbered copy takes the folder of the one it
+        #     replaces, and that one goes. An empty second half
+        #     matches nothing, which is how a bare name is passed
+        #     over here.
+        *each(first),
+        *_over(its_name, [keep(FOLDER_HELD, _property(FOLDER_OF))]),
+        *_over(wanted, move_into(held)),
+        *_over(its_name, [
+            apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
         ]),
-        closes("is.workflow.actions.conditional", paired),
-        *_note_down(ARRIVED, NO),
         closes("is.workflow.actions.repeat.each", first),
 
-        # 2 — a copy this shortcut stepped aside before an add. The
-        #     marked one goes if the replacement is there, and takes
-        #     its name back if it is not.
+        # 2 — a copy this shortcut stepped aside before an add.
         *each(second),
         *_note_down(ARRIVED, NO),
         *_over(wanted, _note_down(ARRIVED, YES), suffix=STEPPED_ASIDE),
         when_is(marked, variable(ARRIVED), YES),
         *_note_down(ADDED, NO),
         *_over(wanted, _note_down(ADDED, YES)),
+
         when_is(landed, variable(ADDED), YES),
         *_over(wanted, [
             keep(FOLDER_HELD, _property(FOLDER_OF)),
-            add_to(DOOMED, variable(ITEM)),
+            apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
         ], suffix=STEPPED_ASIDE),
-        *_over(wanted, [
-            _when_any(held, variable(FOLDER_HELD)),
-            apple_intent(MOVE_SHORTCUT, {
-                "folder": variable(FOLDER_HELD),
-                "shortcuts": variable(ITEM),
-            }),
-            closes("is.workflow.actions.conditional", held),
-        ]),
+        *_over(wanted, move_into(str(uuid.uuid4()))),
         closes("is.workflow.actions.conditional", landed),
+
         when_is(missing, variable(ADDED), NO),
         *_over(wanted, [_rename(variable(ITEM), _just(wanted))],
                suffix=STEPPED_ASIDE),
         closes("is.workflow.actions.conditional", missing),
+
         closes("is.workflow.actions.conditional", marked),
         closes("is.workflow.actions.repeat.each", second),
-
-        # One deletion for the lot, and one question.
-        _when_any(anything, variable(DOOMED)),
-        apple_intent(DELETE_SHORTCUT, {"entities": variable(DOOMED)}),
-        closes("is.workflow.actions.conditional", anything),
 
         # 3 — and now that the names are free, the numbered copies
         #     take them.
