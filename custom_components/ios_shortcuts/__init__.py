@@ -132,16 +132,105 @@ MOBILE_APP = "mobile_app"
 REGISTERED_BY = "user_id"
 
 
+def _bare(step: dict[str, Any]) -> dict[str, Any]:
+    """One step, without the bookkeeping that cannot survive a trip.
+
+    `origin` is the identifier an action had in the file it came
+    from. A step written here has none until it is built, and the
+    copy read back off a phone always has one — so comparing it
+    compared the label rather than the thing, and a shortcut
+    installed a minute ago read as different from the recipe that
+    made it. For ever: never counted as installed, never off the
+    queue, "the phone is behind" however many times anybody tapped.
+    """
+    return {key: value for key, value in step.items() if key != "origin"}
+
+
+def _asked(question: dict[str, Any]) -> dict[str, Any]:
+    """One question, without the two fields a round trip invents.
+
+    The name is this end's own handle for the answer; the file holds
+    no name, so reading one back makes a name out of the prompt. Two
+    questions that ask the same thing in the same way are the same
+    question whatever either end calls it.
+    """
+    return {key: value for key, value in question.items()
+            if key not in ("origin", "name")}
+
+
+def _settled(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same actions, with every identifier made positional.
+
+    Two recipes that build the same shortcut use different
+    identifiers for everything: each action's own, the one that ties
+    a block's three parts together, and the one an attachment names
+    to say which action's answer it wants. All three are made fresh
+    at build time, so comparing them compares nothing.
+
+    Each is replaced by where it first appears. What is left is the
+    shape: the actions, in order, with their settings, and which
+    earlier action each attachment reaches back to.
+    """
+    seen: dict[str, str] = {}
+
+    def placed(value: str) -> str:
+        if value not in seen:
+            seen[value] = f"#{len(seen)}"
+        return seen[value]
+
+    # Every action's own identifier first, so that an attachment
+    # naming one is written as the place that action holds.
+    for action in actions:
+        own = action.get("WFWorkflowActionParameters", {}).get("UUID")
+        if isinstance(own, str):
+            placed(own)
+
+    def walk(value: Any, key: str = "") -> Any:
+        if isinstance(value, dict):
+            return {k: walk(v, k) for k, v in value.items() if k != "UUID"}
+        if isinstance(value, list):
+            return [walk(one) for one in value]
+        if isinstance(value, str) and key in (
+                "GroupingIdentifier", "OutputUUID"):
+            return placed(value)
+        return value
+
+    return [walk(one) for one in actions]
+
+
+def _builds_the_same(here: Definition, there: Definition) -> bool:
+    """Would installing one produce the shortcut the other already is?
+
+    Asked of what they build, not of how they are written. The same
+    shortcut can be held here as blocks this end understands and come
+    back off a phone as the actions those blocks are made of — the
+    reader keeps a conditional as it found it rather than taking it
+    apart — and a comparison of the writing says they differ, for
+    ever. So: build both, make the identifiers positional, and look.
+    """
+    try:
+        mine = _settled(api.to_shortcut(here).actions())
+        theirs = _settled(api.to_shortcut(there).actions())
+    except Exception:                                    # noqa: BLE001
+        # A recipe that cannot be built is one this cannot judge;
+        # falling back to the written form is no worse than before.
+        return ([_bare(asdict(one)) for one in here.steps]
+                == [_bare(asdict(one)) for one in there.steps])
+    return mine == theirs
+
+
 def _same(here: Definition, there: Definition) -> bool:
     """Do these two recipes do the same thing?
 
-    Names and dates aside: what matters is whether installing one
-    would produce the shortcut the other already is.
+    Names, dates and identifiers aside: what matters is whether
+    installing one would produce the shortcut the other already is.
     """
-    return ([asdict(one) for one in here.steps]
-            == [asdict(one) for one in there.steps]
-            and [asdict(one) for one in here.questions]
-            == [asdict(one) for one in there.questions])
+    if ([_bare(asdict(one)) for one in here.steps]
+            == [_bare(asdict(one)) for one in there.steps]
+            and [_asked(asdict(one)) for one in here.questions]
+            == [_asked(asdict(one)) for one in there.questions]):
+        return True
+    return _builds_the_same(here, there)
 
 
 def _copy_of_one_here(name: str, held: list[Definition]) -> bool:

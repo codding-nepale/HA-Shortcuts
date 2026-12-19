@@ -876,7 +876,11 @@ class Shortcut:
             if asked and asked in ids:
                 probe = action_output(ids[asked], "Provided Input")
             elif named:
-                probe = variable(named, as_text=True)
+                # Read as text, unless the comparison is about
+                # numbers: a variable forced to text compares "50"
+                # against "100" the way a dictionary would, and finds
+                # it larger.
+                probe = variable(named, as_text=condition not in NUMERIC)
             if probe is not None:
                 parameters["WFInput"] = {"Type": "Variable",
                                          "Variable": probe}
