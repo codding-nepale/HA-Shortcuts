@@ -709,30 +709,38 @@ def _read_at(hass: HomeAssistant, device_id: str) -> dict[str, str]:
 
 
 def _pairs_for(store: ShortcutStore, phone: Device) -> list[str]:
-    """Each numbered copy on that phone, beside the name it should take.
+    """Each numbered copy, by place, beside the place and the name of
+    the one it replaces.
 
-    iOS names a copy after the name it could not use, so what the
-    phone carries is "Evening" and "Evening 2" — the old one holding
-    the name the report describes, the new one numbered and ignored.
-    Which of those exist is something this end knows: the phone lists
-    them on every report.
+    iOS names a copy after the name it could not use, so what a phone
+    carries is "Evening" and "Evening 2": the old one holding the
+    name every report describes, the new one numbered and ignored.
 
-    Sending the pair rather than a suffix to guess at takes the
-    matching away from a loop on the phone that has to take a name
-    apart. Both spellings of each go out, because an accent written
-    one way here is written another there.
+    Three fields, and two of them are numbers on purpose. A name
+    worked out while a shortcut runs cannot be used to find anything
+    over there — a comparison against one matches nothing, which was
+    measured the hard way: a hundred and twenty lines, every one
+    "not found", on a phone whose library held every one of them.
+    What the Shortcuts app will do is act on the Nth item of a list
+    it was handed. So this sends N, and the phone counts.
+
+    The places come from the report the phone sent a moment earlier
+    in the same run, which is why the report now goes first.
     """
     carried = set(phone.shortcuts)
     lines: list[str] = []
     for one in waiting_for(store):
         base = one.name.replace("\t", " ").replace("\n", " ")
+        where = phone.places.get(base)
+        if not where:
+            continue
         for number in range(2, 6):
             numbered = f"{base} {number}"
             if numbered not in carried:
                 continue
-            for spelling, plain in zip(_both_spellings(numbered),
-                                       _both_spellings(base)):
-                lines.append(f"{spelling}\t{plain}")
+            place = phone.places.get(numbered)
+            if place:
+                lines.append(f"{place}\t{where}\t{base}")
     return lines
 
 
@@ -779,24 +787,10 @@ class FinishView(HomeAssistantView):
         if phone is None:
             return web.Response(text="", headers=PLAIN_LINES)
         _noted(hass, phone.id, "finish")
-        # Two kinds of line, and the phone tells them apart by the
-        # tab: a pair is a numbered copy and the name it should take,
-        # a bare name is one that may be wearing the mark this puts
-        # on a copy about to be replaced.
-        lines = _pairs_for(store, phone)
-        # Every line has two halves, and which half is empty says
-        # what kind of line it is. A pair is "the numbered copy, the
-        # name it should take". A name on its own goes in the second
-        # half with nothing before the tab, so the passes that work
-        # on the first half pass it over without being asked to
-        # compare anything against nothing — and so that no line is
-        # ever short of a second half, which stopped a whole run with
-        # "numerical argument out of domain".
-        lines += [f"\t{spelling}"
-                  for one in waiting_for(store)
-                  for spelling in _both_spellings(
-                      one.name.replace("\t", " ").replace("\n", " "))]
-        return web.Response(text="\n".join(lines), headers=PLAIN_LINES)
+        # One kind of line now: where the numbered copy sits, where
+        # the one it replaces sits, and the name it should take.
+        return web.Response(text="\n".join(_pairs_for(store, phone)),
+                            headers=PLAIN_LINES)
 
 
 class PendingView(HomeAssistantView):
@@ -969,8 +963,14 @@ class InventoryView(HomeAssistantView):
             # the old one's name and folder, and the old one goes.
             # First, because the report below should describe a phone
             # that has been tidied rather than one caught mid-swap.
-            builder.finish_previous(finish, EVENT_TIDY, device_id,
-                                    server_name(hass))
+            builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
+                              server_name(hass), _spoken(request, hass),
+                              scheduled=True)
+            # The tidy comes after the report now, and must: it works
+            # from places in the library, and the places it is given
+            # are the ones the report it has just sent described.
+            + builder.finish_previous(finish, EVENT_TIDY, device_id,
+                                      server_name(hass))
             +
             # Reporting comes next, and it has to, because of what
             # the Shortcuts app does at the other end: tapping Add
@@ -985,14 +985,11 @@ class InventoryView(HomeAssistantView):
             # the one whose add was refused does not and stays. Then
             # it offers the next one and is cut off, and the phone is
             # sent a fresh notification so the next tap is to hand.
-            builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass), _spoken(request, hass),
-                              scheduled=True)
             # One shortcut on the phone, not two: handed a link it
             # also brings everything else up to date, and handed
             # nothing — which is what its nightly automation hands
             # it — it just reports.
-            + builder.catchup(_spoken(request, hass), pending, files),
+            builder.catchup(_spoken(request, hass), pending, files),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written

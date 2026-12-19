@@ -118,6 +118,12 @@ class Device:
     # and kept for months. One restart and the phone was locked out,
     # which is exactly what happened — repeatedly.
     queue_key: str = ""
+    # Where each of those sits in the phone's own library, counted
+    # from one. The only handle anything has on a shortcut over
+    # there: the Shortcuts app will act on the Nth item of a list it
+    # was handed, and will not find one by a name worked out while it
+    # runs.
+    places: dict[str, str] = field(default_factory=dict)
 
     @property
     def trusted(self) -> bool:
@@ -129,6 +135,9 @@ class Device:
             id=str(raw.get("id", ""))[:32],
             name=_clean(raw.get("name"), MAX_NAME),
             queue_key=_hex(raw.get("queue_key")),
+            places={_clean(k, MAX_NAME): str(v)[:8]
+                    for k, v in (raw.get("places") or {}).items()
+                    if str(v)[:8].isdigit()},
             profile_at=str(raw.get("profile_at", "")),
             trusted_at=str(raw.get("trusted_at", "")),
             how=str(raw.get("how", "")),
@@ -980,8 +989,23 @@ class ShortcutStore:
         it has been deleted on the phone.
         """
         device = self._record(ident)
-        cleaned = [_clean(one, MAX_NAME) for one in names]
-        device.shortcuts = [one for one in cleaned if one][:MAX_REPORTED]
+        # Each line is the place it holds in the library, a tab, and
+        # its name. An older phone sends the name alone, and is read
+        # as having no places to offer rather than refused.
+        cleaned: list[str] = []
+        places: dict[str, str] = {}
+        for line in names:
+            where, tab, called = str(line).partition("\t")
+            if not tab:
+                where, called = "", where
+            name = _clean(called, MAX_NAME)
+            if not name:
+                continue
+            cleaned.append(name)
+            if where.strip().isdigit():
+                places[name] = where.strip()[:8]
+        device.shortcuts = cleaned[:MAX_REPORTED]
+        device.places = places
         device.reported_at = _now()
         # This event closes a run: every shortcut on the phone has
         # already come past. A complaint about one that is no longer

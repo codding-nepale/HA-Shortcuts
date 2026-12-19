@@ -507,6 +507,9 @@ def for_each(group: str, over: dict[str, Any]) -> dict[str, Any]:
 
 # What the Shortcuts app calls the item a loop is holding.
 ITEM = "Repeat Item"
+# And which turn of the loop this is, counted from one. The Shortcuts
+# app offers it beside the item itself.
+REPEAT_INDEX = variable("Repeat Index")
 
 
 def when_contains(group: str, probe: dict[str, Any],
@@ -1651,7 +1654,13 @@ def inventory(event: str, carries: str, device: str,
                 '"}',
             ]),
         }),
-        add_to(FOUND, action_output(names, "Name")),
+        # The place it holds in the library goes with the name. A
+        # name is how a person knows a shortcut; a place is the only
+        # thing the Shortcuts app can be told to act on, since a
+        # comparison against a name that is not written into the file
+        # in advance never matches anything.
+        add_to(FOUND, token_text(
+            [REPEAT_INDEX, COLUMN, (names, "Name")])),
         closes("is.workflow.actions.conditional", branch),
         closes("is.workflow.actions.repeat.each", loop),
         {
@@ -1851,6 +1860,36 @@ def _property(name: str, of: str = ITEM) -> dict[str, Any]:
             }],
         },
         "WFSerializationType": "WFTextTokenAttachment",
+    }
+
+
+def _property_of(attached: dict[str, Any], name: str) -> dict[str, Any]:
+    """One property of something an earlier action produced.
+
+    The same reading as `_property`, asked of an output rather than
+    of a named variable — which is what is in hand when a shortcut
+    was taken out of a list by its place rather than found by name.
+    """
+    value = dict(attached["Value"])
+    value["Aggrandizements"] = [{
+        "Type": "WFPropertyVariableAggrandizement",
+        "PropertyName": name,
+    }]
+    return {"Value": value,
+            "WFSerializationType": "WFTextTokenAttachment"}
+
+
+def _at(source: dict[str, Any], index: dict[str, Any],
+        identifier: str) -> dict[str, Any]:
+    """One item out of a list, at a place worked out while it runs."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.getitemfromlist",
+        "WFWorkflowActionParameters": {
+            "UUID": identifier,
+            "WFInput": source,
+            "WFItemSpecifier": "Item At Index",
+            "WFItemIndex": _just(index),
+        },
     }
 
 
@@ -2098,134 +2137,87 @@ def _looks_around(event: str, device: str,
     ]
 
 
+# The library as it stood when the run began, held so that deleting
+# from it does not renumber what has not been dealt with yet.
+LIBRARY = "The shortcuts as they were"
+
+
 def finish_previous(finish: str = "", telling: str = "",
                     device: str = "", called: str = "") -> list[dict[str, Any]]:
-    """Put right whatever the last run was cut off in the middle of.
+    """Finish the replacements an interrupted run left behind.
 
-    Every line has two halves, and which half is filled says what the
-    line is for.
+    Each line is three fields: where the numbered copy sits in the
+    library, where the one it replaces sits, and the name that copy
+    should take. Nothing is searched for and nothing is compared.
 
-    A numbered copy before the tab, and the name it should take
-    after: iOS names a copy after the name it could not use, so
-    installing by hand leaves "Evening" and "Evening 2" side by side,
-    the old one holding the name every report describes. The new one
-    takes the old one's folder, the old one goes, and then — only
-    then, because a name cannot be taken while something else holds
-    it — the new one takes the name.
+    That is not a simplification, it is the only thing that works. A
+    name worked out while a shortcut runs cannot be used to find a
+    shortcut: the comparison matches nothing, every time, and it took
+    a hundred and twenty measured answers — "looked for this, found
+    nothing" — on a phone whose library held every one of them, to
+    stop explaining that away. What the Shortcuts app will do is act
+    on the Nth item of a list it was handed. So this end counts,
+    using the report the phone sent a moment earlier in the same run,
+    and the phone obeys.
 
-    Nothing before the tab, and a name after: that name may be
-    wearing the mark this puts on a copy it is about to replace. If
-    the replacement arrived, the marked one goes; if the add was
-    refused, it takes its name back and nothing is lost.
+    The list is taken once, before anything is touched: deleting from
+    the library does not renumber a list already in hand, so every
+    place stays true for the whole pass.
 
-    The halves are kept apart like that so that neither pass has to
-    ask whether a name is empty. A pass that works on the first half
-    simply finds nothing on a line that has none, which is what
-    "ignore this one" has to look like when the only tool is a walk
-    through the library.
+    Per line, in this order: the new copy takes the old one's folder,
+    the old one goes, and only then does the new one take its name. A
+    name cannot be taken while something else holds it, or iOS
+    numbers the copy all over again.
     """
     told = str(uuid.uuid4())
     lines = str(uuid.uuid4())
-    first = str(uuid.uuid4())
-    second = str(uuid.uuid4())
-    third = str(uuid.uuid4())
+    listed = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
     parts = str(uuid.uuid4())
-    numbered = str(uuid.uuid4())
-    plain = str(uuid.uuid4())
-    pairing = str(uuid.uuid4())
-    renaming = str(uuid.uuid4())
-    marked = str(uuid.uuid4())
-    landed = str(uuid.uuid4())
-    missing = str(uuid.uuid4())
-    asking = str(uuid.uuid4())
-    wanted = variable(BEING_REPLACED)
-    its_name = variable(SHOULD_BE)
-
-    def each(group: str) -> list[dict[str, Any]]:
-        """Open a pass over the lines, with both halves in hand."""
-        return [
-            for_each(group, action_output(lines, "Split Text")),
-            _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
-            _item(action_output(parts, "Split Text"), 1, numbered),
-            _item(action_output(parts, "Split Text"), 2, plain),
-            keep(BEING_REPLACED, action_output(numbered, "Item from List")),
-            keep(SHOULD_BE, action_output(plain, "Item from List")),
-            *_note_down(IT_IS_THERE, NO),
-            *_over(wanted, _note_down(IT_IS_THERE, YES)),
-            # What the comparison is handed on the left, fenced, and
-            # what it concluded. Reported together because either on
-            # its own has explained nothing so far.
-            *([_wanted(wanted, asking),
-               _tells(telling, device, called, "line",
-                      action_output(asking, "Text"),
-                      variable(IT_IS_THERE))] if telling else []),
-        ]
-
-    def move_into() -> list[dict[str, Any]]:
-        """Put the one in hand in the folder being held, if any."""
-        folder = str(uuid.uuid4())
-        return [
-            _when_any(folder, variable(FOLDER_HELD)),
-            apple_intent(MOVE_SHORTCUT, {
-                "folder": variable(FOLDER_HELD),
-                "shortcuts": variable(ITEM),
-            }),
-            closes("is.workflow.actions.conditional", folder),
-        ]
-
+    younger = str(uuid.uuid4())
+    older = str(uuid.uuid4())
+    naming = str(uuid.uuid4())
+    newer = str(uuid.uuid4())
+    oldest = str(uuid.uuid4())
+    held = str(uuid.uuid4())
+    took = action_output(newer, "Item from List")
+    goes = action_output(oldest, "Item from List")
     return [
-        *(_looks_around(telling, device, called) if telling else []),
         _fetch(text(finish), told),
         _split(action_output(told, "Contents of URL"), lines),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        keep(LIBRARY, action_output(listed, "Shortcuts")),
 
-        # 1 — the numbered copy takes the folder of the one it
-        #     replaces, and that one goes.
-        *each(first),
-        when_is(pairing, variable(IT_IS_THERE), YES),
-        # Forgotten first, or a pair with no folder would be handed
-        # the one the pair before it was in.
-        *_note_down(FOLDER_HELD, ""),
-        *_over(its_name, [keep(FOLDER_HELD, _property(FOLDER_OF))]),
-        *_over(wanted, move_into()),
-        *_over(its_name, [
-            apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
-        ]),
-        closes("is.workflow.actions.conditional", pairing),
-        closes("is.workflow.actions.repeat.each", first),
+        for_each(loop, action_output(lines, "Split Text")),
+        _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
+        _item(action_output(parts, "Split Text"), 1, younger),
+        _item(action_output(parts, "Split Text"), 2, older),
+        _item(action_output(parts, "Split Text"), 3, naming),
 
-        # 2 — a copy this shortcut stepped aside before an add. This
-        #     pass works on the second half, which every line has.
-        *each(second),
-        *_note_down(ARRIVED, NO),
-        *_over(its_name, _note_down(ARRIVED, YES), suffix=STEPPED_ASIDE),
-        when_is(marked, variable(ARRIVED), YES),
-        *_note_down(ADDED, NO),
-        *_over(its_name, _note_down(ADDED, YES)),
+        _at(variable(LIBRARY), action_output(younger, "Item from List"),
+            newer),
+        _at(variable(LIBRARY), action_output(older, "Item from List"),
+            oldest),
 
-        when_is(landed, variable(ADDED), YES),
-        *_note_down(FOLDER_HELD, ""),
-        *_over(its_name, [
-            keep(FOLDER_HELD, _property(FOLDER_OF)),
-            apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
-        ], suffix=STEPPED_ASIDE),
-        *_over(its_name, move_into()),
-        closes("is.workflow.actions.conditional", landed),
+        *([_tells(telling, device, called, "pair",
+                  action_output(naming, "Item from List"),
+                  _property_of(goes, "Name"))] if telling else []),
 
-        when_is(missing, variable(ADDED), NO),
-        *_over(its_name, [_rename(variable(ITEM), _just(its_name))],
-               suffix=STEPPED_ASIDE),
-        closes("is.workflow.actions.conditional", missing),
+        keep(FOLDER_HELD, _property_of(goes, FOLDER_OF)),
+        _when_any(held, variable(FOLDER_HELD)),
+        apple_intent(MOVE_SHORTCUT, {
+            "folder": variable(FOLDER_HELD),
+            "shortcuts": took,
+        }),
+        closes("is.workflow.actions.conditional", held),
 
-        closes("is.workflow.actions.conditional", marked),
-        closes("is.workflow.actions.repeat.each", second),
+        apple_intent(DELETE_SHORTCUT, {"entities": goes}),
+        _rename(took, _just(action_output(naming, "Item from List"))),
 
-        # 3 — and now that the names are free, the numbered copies
-        #     take them.
-        *each(third),
-        when_is(renaming, variable(IT_IS_THERE), YES),
-        *_over(wanted, [_rename(variable(ITEM), _just(its_name))]),
-        closes("is.workflow.actions.conditional", renaming),
-        closes("is.workflow.actions.repeat.each", third),
+        closes("is.workflow.actions.repeat.each", loop),
     ]
 
 
