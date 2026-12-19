@@ -41,6 +41,33 @@ REPORT_NAME = "Report my shortcuts"
 # with the name the download is served under.
 REPLACE_NAME = "Update my shortcuts"
 
+
+def is_report_copy(name: str) -> bool:
+    """Is that the reporting shortcut, or something iOS made of it?
+
+    This one is not a recipe anybody wrote. It is built fresh on every
+    download out of whatever the panel holds, and it is the shortcut
+    that does the asking. Two things follow, and both have bitten.
+
+    It must never be offered as an update: replacing it means the
+    Shortcuts app adding a shortcut over the one that is running,
+    which ends that run, and the queue it was working through with it.
+
+    And it must never be kept when it comes back off a phone. It is
+    longer than anything this will store, so it is refused, so it
+    never counts as installed, so it waits at the end of the queue for
+    ever and offers to replace itself on every run.
+
+    "Report my shortcuts 2" is the same shortcut under the name iOS
+    gives a copy whose name is taken.
+    """
+    plain = " ".join(name.split()).casefold()
+    base = REPORT_NAME.casefold()
+    if plain == base:
+        return True
+    return (plain.startswith(f"{base} ")
+            and plain[len(base):].strip().isdigit())
+
 # The event that shortcut fires. iOS lets nobody read the list of
 # shortcuts on a device, so the list is not fetched: a shortcut on the
 # phone reads it with Apple's own "Get My Shortcuts" and fires this,

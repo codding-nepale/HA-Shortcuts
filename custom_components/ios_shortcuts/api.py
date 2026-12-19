@@ -44,7 +44,8 @@ from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
     EVENT_INVENTORY, LINK_LIFETIME, PENDING_LINK_LIFETIME,
     PROFILE_LINK_LIFETIME, REPLACE_NAME,
-    REPORT_NAME, URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
+    REPORT_NAME, is_report_copy,
+    URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
     URL_INVENTORY, URL_PENDING, URL_PROFILE, URL_REFRESH,
     URL_REPLACE, URL_STATUS,
 )
@@ -568,6 +569,19 @@ def asked_for(hass: HomeAssistant, device_id: str) -> bool:
     return (dt_util.utcnow() - when).total_seconds() <= ASKED_FOR_SECONDS
 
 
+def waiting_for(store: ShortcutStore) -> list[Definition]:
+    """Everything edited here since a phone last took a copy.
+
+    Everything but the shortcut doing the asking: see
+    `is_report_copy`. Offering that one is how a run of twenty-six
+    replacements ended with the twenty-seventh closing the Shortcuts
+    app over itself, and how the same one came back round on the next
+    run, and the one after that.
+    """
+    return [one for one in store.all()
+            if one.awaiting_phone and not is_report_copy(one.name)]
+
+
 class PendingView(HomeAssistantView):
     """What is waiting for this phone, as plain lines of text.
 
@@ -617,9 +631,7 @@ class PendingView(HomeAssistantView):
                 status=503, text="This instance has no address of its own.")
 
         lines = []
-        for one in store.all():
-            if not one.awaiting_phone:
-                continue
+        for one in waiting_for(store):
             try:
                 link = async_sign_path(
                     hass, file_path(one.id, one.name),
@@ -669,7 +681,7 @@ class ReplaceView(HomeAssistantView):
         if not store.certificate_installed:
             return web.Response(status=409, text=CERTIFICATE_REQUIRED)
 
-        waiting = [one for one in store.all() if one.awaiting_phone]
+        waiting = waiting_for(store)
         if not waiting:
             return web.Response(
                 status=409,

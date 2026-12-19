@@ -44,7 +44,8 @@ from homeassistant.loader import async_get_integration
 from . import api, identity as identity_module, prover, reader
 from .const import (
     DOMAIN, EVENT_IMPORT, EVENT_INVENTORY, IDENTITY_DIR, LINK_LIFETIME,
-    PANEL, PANEL_DIR, REPORT_NAME, URL_INSTALL, URL_INVENTORY,
+    PANEL, PANEL_DIR, REPORT_NAME, is_report_copy,
+    URL_INSTALL, URL_INVENTORY,
     URL_PENDING, URL_REPLACE,
 )
 from .store import Definition, InvalidDefinition, ShortcutStore
@@ -348,7 +349,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 "The iOS Shortcuts integration is not loaded.")
 
         store: ShortcutStore = hass.data[DOMAIN]["store"]
-        if not any(one.awaiting_phone for one in store.all()):
+        if not api.waiting_for(store):
             raise ServiceValidationError(
                 "Every shortcut here has already been handed over.")
 
@@ -375,7 +376,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 "Only an administrator can put a shortcut on a phone.")
 
         store: ShortcutStore = hass.data[DOMAIN]["store"]
-        if not any(one.awaiting_phone for one in store.all()):
+        if not api.waiting_for(store):
             raise ServiceValidationError(
                 "Every shortcut here has already been handed over.")
 
@@ -580,6 +581,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         name = "".join(
             c for c in titled.decode("utf-8", "replace") if c.isprintable()
         ).strip()[:MAX_NAME] or "Shortcut from this phone"
+
+        # The one shortcut this end built and sent is not a recipe to
+        # keep. It is too long to be stored, so keeping it was never
+        # going to work anyway — it was refused, and the refusal said
+        # it had too many steps, and because it was never stored it
+        # was for ever out of date and for ever at the end of the
+        # queue. Nothing to record and nothing to complain about.
+        if is_report_copy(name):
+            await store.note_refusal(device, name, "")
+            return
+
         try:
             read = reader.read(source)
         except reader.Unreadable as error:
