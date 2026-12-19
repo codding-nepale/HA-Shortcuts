@@ -980,8 +980,8 @@ class ShortcutStore:
                 self._certificate_installed = True
         await self._save()
 
-    async def record_inventory(self, ident: str,
-                               names: list[str]) -> None:
+    async def record_inventory(self, ident: str, names: list[str],
+                               places: list[str] | None = None) -> None:
         """What a phone says is installed on it.
 
         Replaces the previous answer rather than adding to it: the
@@ -992,20 +992,22 @@ class ShortcutStore:
         # Each line is the place it holds in the library, a tab, and
         # its name. An older phone sends the name alone, and is read
         # as having no places to offer rather than refused.
-        cleaned: list[str] = []
-        places: dict[str, str] = {}
-        for line in names:
-            where, tab, called = str(line).partition("\t")
-            if not tab:
-                where, called = "", where
-            name = _clean(called, MAX_NAME)
-            if not name:
+        # The two lists arrive side by side and in the same order:
+        # the name of each shortcut that speaks to Home Assistant,
+        # and where it sits in the phone's whole library. A phone
+        # that sends no places is simply one nothing can be tidied
+        # on; its names are kept all the same.
+        cleaned = [_clean(one, MAX_NAME) for one in names]
+        beside = list(places or [])
+        where: dict[str, str] = {}
+        for spot, name in enumerate(cleaned):
+            if not name or spot >= len(beside):
                 continue
-            cleaned.append(name)
-            if where.strip().isdigit():
-                places[name] = where.strip()[:8]
-        device.shortcuts = cleaned[:MAX_REPORTED]
-        device.places = places
+            seat = str(beside[spot]).strip()
+            if seat.isdigit():
+                where[name] = seat[:8]
+        device.shortcuts = [one for one in cleaned if one][:MAX_REPORTED]
+        device.places = where
         device.reported_at = _now()
         # This event closes a run: every shortcut on the phone has
         # already come past. A complaint about one that is no longer

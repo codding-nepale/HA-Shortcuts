@@ -1575,6 +1575,9 @@ def _encoded(source: dict[str, Any], identifier: str) -> dict[str, Any]:
 # because they show up in the Shortcuts editor, where somebody may
 # well go and look.
 FOUND = "Home Assistant shortcuts"
+# And where each of them sits in the library, in the same order. Kept
+# apart from the names on purpose: see the note where it is filled.
+PLACES = "Where each one sits"
 SOURCE = "shortcut source"
 
 
@@ -1614,6 +1617,8 @@ def inventory(event: str, carries: str, device: str,
     whole = str(uuid.uuid4())
     joined = str(uuid.uuid4())
     encoded = str(uuid.uuid4())
+    counted = str(uuid.uuid4())
+    placed = str(uuid.uuid4())
     loop = str(uuid.uuid4())
     branch = str(uuid.uuid4())
     return [
@@ -1627,6 +1632,7 @@ def inventory(event: str, carries: str, device: str,
         # and the last actions still have something to read.
         _blank(empty),
         keep(FOUND, action_output(empty, "Text")),
+        keep(PLACES, action_output(empty, "Text")),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
             "WFWorkflowActionParameters": {"UUID": listed},
@@ -1654,13 +1660,14 @@ def inventory(event: str, carries: str, device: str,
                 '"}',
             ]),
         }),
-        # The place it holds in the library goes with the name. A
-        # name is how a person knows a shortcut; a place is the only
-        # thing the Shortcuts app can be told to act on, since a
-        # comparison against a name that is not written into the file
-        # in advance never matches anything.
-        add_to(FOUND, token_text(
-            [REPEAT_INDEX, COLUMN, (names, "Name")])),
+        add_to(FOUND, action_output(names, "Name")),
+        # And its place in the library, in a list of its own. Beside
+        # the name in the same line it was, until a report came back
+        # with nothing in it at all: one text that would not build
+        # took every name with it. Two lists cannot do that to each
+        # other — if the places fail there is simply no tidying to be
+        # done, and the panel still knows what the phone carries.
+        add_to(PLACES, REPEAT_INDEX),
         closes("is.workflow.actions.conditional", branch),
         closes("is.workflow.actions.repeat.each", loop),
         {
@@ -1677,12 +1684,23 @@ def inventory(event: str, carries: str, device: str,
             },
         },
         _encoded(action_output(joined, "Combined Text"), encoded),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.text.combine",
+            "WFWorkflowActionParameters": {
+                "UUID": counted,
+                "text": variable(PLACES),
+                "WFTextSeparator": "New Lines",
+            },
+        },
+        _encoded(action_output(counted, "Combined Text"), placed),
         app_intent(FIRE_EVENT, {
             "server": app_entity(SERVER_ID, called or HA_APP_NAME),
             "eventName": event,
             "eventData": token_text([
                 '{"device": "', device, '", "names": "',
                 (encoded, "Base64 Encoded"),
+                '", "places": "',
+                (placed, "Base64 Encoded"),
                 '"}',
             ]),
         }),

@@ -623,8 +623,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         names = [one.strip() for one in raw.decode("utf-8", "replace")
                  .splitlines()]
+        # Where each of those sits in the phone's library, in the same
+        # order. Its own list, so that a phone too old to send it — or
+        # a text that would not build — costs the places and not the
+        # names.
+        found = _unpacked(str(data.get("places", "")), MAX_REPORTED_BYTES)
+        places = [one.strip() for one in
+                  (found or b"").decode("utf-8", "replace").splitlines()]
         await store.record_inventory(
-            device, [one for one in names if one][:MAX_REPORTED_NAMES])
+            device, [one for one in names if one][:MAX_REPORTED_NAMES],
+            places[:MAX_REPORTED_NAMES])
 
         # And, if this report came in the middle of somebody updating
         # a phone, the offer of the next one.
