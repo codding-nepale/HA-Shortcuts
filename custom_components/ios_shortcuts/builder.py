@@ -2053,7 +2053,6 @@ def catchup(language: str = "", pending: str = "",
     copy added on one turn shares its name with the one deleted on
     that turn.
     """
-    branch = str(uuid.uuid4())
     fetched = str(uuid.uuid4())
     lines = str(uuid.uuid4())
     listed = str(uuid.uuid4())
@@ -2071,11 +2070,13 @@ def catchup(language: str = "", pending: str = "",
     # choosing. So the address has to start with this server's own,
     # and so does every link in the answer.
     return [
-        # Asked of what it was handed, not of an address it was given
-        # to fetch. A web page can open `shortcuts://run-shortcut`
-        # with an input of its choosing; the worst it can do here is
-        # start an update that reads this server's own list.
-        when_contains(branch, SHORTCUT_INPUT, text(CATCHUP_WORD)),
+        # No question is asked of what it was handed. Two comparisons
+        # have been tried there and the Shortcuts app refused both —
+        # "please choose a value for each parameter in this action" —
+        # and the question belongs elsewhere anyway: this address
+        # answers with an empty page unless somebody has just asked
+        # for an update, so on an ordinary night the loop below runs
+        # no times at all.
         _note(replace_note(language), str(uuid.uuid4())),
         _fetch(text(pending), fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
@@ -2106,7 +2107,6 @@ def catchup(language: str = "", pending: str = "",
         *([closes("is.workflow.actions.conditional", sound)] if files
           else []),
         closes("is.workflow.actions.repeat.each", loop),
-        closes("is.workflow.actions.conditional", branch),
     ]
 
 

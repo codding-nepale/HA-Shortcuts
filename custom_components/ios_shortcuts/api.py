@@ -26,6 +26,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.network import (
     NoURLAvailableError, get_url)
 from homeassistant.exceptions import Unauthorized
@@ -542,6 +543,31 @@ class FileView(HomeAssistantView):
         )
 
 
+# How long after the button is pressed the phone may still collect
+# its work. Long enough to put the phone down, find it again and tap
+# the notification; short enough that a run tomorrow finds nothing.
+ASKED_FOR_SECONDS = 600
+
+
+def ask_for(hass: HomeAssistant, device_id: str) -> None:
+    """Note that somebody asked for this phone to catch up."""
+    hass.data.setdefault(DOMAIN, {}).setdefault("asked", {})[device_id] = (
+        dt_util.utcnow())
+
+
+def asked_for(hass: HomeAssistant, device_id: str) -> bool:
+    """Whether that was recently enough to still mean it.
+
+    Kept in memory rather than on disk on purpose: a restart should
+    forget it. An update nobody is waiting for is an import sheet
+    nobody taps.
+    """
+    when = hass.data.get(DOMAIN, {}).get("asked", {}).get(device_id)
+    if when is None:
+        return False
+    return (dt_util.utcnow() - when).total_seconds() <= ASKED_FOR_SECONDS
+
+
 class PendingView(HomeAssistantView):
     """What is waiting for this phone, as plain lines of text.
 
@@ -563,6 +589,21 @@ class PendingView(HomeAssistantView):
         store = _store(request)
         if not store.certificate_installed:
             return web.Response(status=409, text=CERTIFICATE_REQUIRED)
+
+        # The shortcut asks this every time it runs, including at
+        # three in the morning with nobody there. It is answered with
+        # nothing unless somebody pressed the button a moment ago —
+        # which is what keeps an unattended run from opening thirteen
+        # import sheets at a sleeping phone.
+        if not asked_for(hass, request.query.get("device", "")):
+            return web.Response(
+                text="",
+                headers={
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-store",
+                },
+            )
 
         lines = []
         for one in store.all():
@@ -657,8 +698,8 @@ class ReplaceView(HomeAssistantView):
         )
 
 
-def _mine(hass: HomeAssistant,
-          request: web.Request) -> tuple[str, str]:
+def _mine(hass: HomeAssistant, request: web.Request,
+          device: str) -> tuple[str, str]:
     """The address the shortcut reads, and the one it may open.
 
     Baked into it when it is built: the list it may read, and the
@@ -676,7 +717,8 @@ def _mine(hass: HomeAssistant,
         return ("", "")
     try:
         pending = async_sign_path(
-            hass, URL_PENDING, timedelta(seconds=PENDING_LINK_LIFETIME),
+            hass, f"{URL_PENDING}?device={device}",
+            timedelta(seconds=PENDING_LINK_LIFETIME),
             refresh_token_id=_refresh_token_id(request))
     except ValueError as error:
         _LOGGER.error("Could not sign the pending list: %s", error)
@@ -732,7 +774,7 @@ class InventoryView(HomeAssistantView):
             # nothing — which is what its nightly automation hands
             # it — it just reports.
             + builder.catchup(_spoken(request, hass),
-                              *_mine(hass, request)),
+                              *_mine(hass, request, device_id)),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
@@ -919,6 +961,10 @@ async def offer(hass: HomeAssistant, device_id: str) -> None:
             "Home Assistant has no way to notify that phone. Sign in to "
             "the companion app on it and allow notifications.")
 
+    # Said here rather than carried in the notification: the phone
+    # asks this end what to do, and this end has just been told.
+    ask_for(hass, device_id)
+
     spoken = hass.config.language or "en"
     title, message = (
         OFFER.get(spoken)
@@ -933,8 +979,7 @@ async def offer(hass: HomeAssistant, device_id: str) -> None:
             # this one short address; the list itself is fetched by
             # the shortcut, because a push notification carries about
             # four kilobytes and thirteen signed links are more.
-            "url": (f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}"
-                    f"&input={quote(builder.CATCHUP_WORD)}"),
+            "url": f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}",
             # Louder than the reporting nudge: this one answers a
             # button somebody just pressed, and it expires.
             "push": {"interruption-level": "active"},
