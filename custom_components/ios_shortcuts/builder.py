@@ -468,6 +468,10 @@ JSON_FILE = "public.json"
 # "contains", and is how a shortcut is read for a trace of the Home
 # Assistant app.
 CONTAINS = 99
+# And the one that asks about the start of a piece of text,
+# which is what checking an address needs: "contains" is true
+# of https://elsewhere.example/?x=https://here/ as well.
+BEGINS_WITH = 8
 
 # The output every "get file of type" hands on.
 FILE_OUT = "File of Type"
@@ -1769,6 +1773,22 @@ def _property(name: str, of: str = ITEM) -> dict[str, Any]:
     }
 
 
+def when_begins(group: str, probe: dict[str, Any],
+                needle: Any) -> dict[str, Any]:
+    """Open a branch taken only when `probe` starts with `needle`."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFCondition": BEGINS_WITH,
+            "WFConditionalActionString": needle,
+            "WFInput": {"Type": "Variable", "Variable": probe},
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
 def _when_any(group: str, probe: dict[str, Any]) -> dict[str, Any]:
     """Open a branch taken only when that variable holds something.
 
@@ -1909,7 +1929,8 @@ def replacer(names: list[str], links: list[str], myself: str,
     return done
 
 
-def catchup(language: str = "") -> list[dict[str, Any]]:
+def catchup(language: str = "", pending: str = "",
+            files: str = "") -> list[dict[str, Any]]:
     """What the reporting shortcut does when it is handed a link.
 
     Run by its automation in the middle of the night it is handed
@@ -1936,10 +1957,18 @@ def catchup(language: str = "") -> list[dict[str, Any]]:
     parts = str(uuid.uuid4())
     named = str(uuid.uuid4())
     linked = str(uuid.uuid4())
+    sound = str(uuid.uuid4())
     held = "All my shortcuts"
     name_of = action_output(named, "Item from List")
+    # What it will agree to be told. A shortcut that fetches whatever
+    # address it is handed, and then deletes shortcuts named in the
+    # answer, is a shortcut worth sending a hostile address to: a web
+    # page can open `shortcuts://run-shortcut` with an input of its
+    # choosing. So the address has to start with this server's own,
+    # and so does every link in the answer.
     return [
-        _when_any(branch, SHORTCUT_INPUT),
+        (when_begins(branch, SHORTCUT_INPUT, text(pending)) if pending
+         else _when_any(branch, SHORTCUT_INPUT)),
         _note(replace_note(language), str(uuid.uuid4())),
         _fetch(SHORTCUT_INPUT, fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
@@ -1952,6 +1981,11 @@ def catchup(language: str = "") -> list[dict[str, Any]]:
         _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
         _item(action_output(parts, "Split Text"), 1, named),
         _item(action_output(parts, "Split Text"), 2, linked),
+        # And the same question of every line: a link that does not
+        # come from this server is a link this does not open, and a
+        # name beside it is a name this does not delete.
+        *([when_begins(sound, action_output(linked, "Item from List"),
+                       text(files))] if files else []),
         *_drop(name_of, variable(held), remember=FOLDER_HELD),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
@@ -1962,6 +1996,8 @@ def catchup(language: str = "") -> list[dict[str, Any]]:
         },
         _wait(),
         *_refile(name_of, FOLDER_HELD),
+        *([closes("is.workflow.actions.conditional", sound)] if files
+          else []),
         closes("is.workflow.actions.repeat.each", loop),
         closes("is.workflow.actions.conditional", branch),
     ]

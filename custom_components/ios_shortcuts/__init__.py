@@ -723,9 +723,8 @@ async def _webhook(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 said = {}
         if not isinstance(said, dict):
             said = {}
-        for key in ("device", "shortcut"):
-            if key in request.query:
-                said[key] = request.query[key]
+        if "device" in request.query:
+            said["device"] = request.query["device"]
 
         known = {one["id"]: one["name"] for one in api.phones(hass_)}
         device = str(said.get("device", "")).strip()
@@ -738,16 +737,22 @@ async def _webhook(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 "A webhook asked for a phone this does not know")
             return
 
-        name = str(said.get("shortcut", "")).strip() or REPORT_NAME
+        # Always this integration's own shortcut. The address carries
+        # no account, so whoever holds it should not be able to name
+        # what runs on somebody's phone — "tap to update" opening
+        # something else entirely is a trick worth not enabling.
         try:
-            await api.nudge(hass_, device, name)
+            await api.nudge(hass_, device, REPORT_NAME)
         except api.Unreachable as missing:
             _LOGGER.warning("The webhook could not reach that phone: %s",
                             missing)
 
+    # POST only: a GET is something a web page can cause a browser to
+    # make on its own, and this one ends in a notification on
+    # somebody's phone.
     webhook.async_register(
         hass, DOMAIN, "iOS Shortcuts", ident, asked,
-        allowed_methods=["POST", "PUT", "GET"])
+        allowed_methods=["POST", "PUT"])
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -26,6 +26,8 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.network import (
+    NoURLAvailableError, get_url)
 from homeassistant.exceptions import Unauthorized
 
 try:
@@ -654,6 +656,25 @@ class ReplaceView(HomeAssistantView):
         )
 
 
+def _mine(hass: HomeAssistant) -> tuple[str, str]:
+    """The two addresses the shortcut on the phone may act on.
+
+    Baked into it when it is built: the list it may read, and the
+    files it may open. Anything else handed to that shortcut — by a
+    web page opening `shortcuts://run-shortcut` with an input of its
+    own, say — fails the first comparison and nothing happens.
+
+    An instance with no address of its own leaves both empty, and the
+    shortcut falls back to acting on anything it is handed, which is
+    what it did before this and is no worse than it was.
+    """
+    try:
+        base = get_url(hass).rstrip("/")
+    except NoURLAvailableError:
+        return ("", "")
+    return (f"{base}{URL_PENDING}", f"{base}{URL_FILE}/")
+
+
 def _spoken(request: web.Request, hass: HomeAssistant) -> str:
     """Which language to write the shortcut's instructions in.
 
@@ -700,7 +721,7 @@ class InventoryView(HomeAssistantView):
             # also brings everything else up to date, and handed
             # nothing — which is what its nightly automation hands
             # it — it just reports.
-            + builder.catchup(_spoken(request, hass)),
+            + builder.catchup(_spoken(request, hass), *_mine(hass)),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
