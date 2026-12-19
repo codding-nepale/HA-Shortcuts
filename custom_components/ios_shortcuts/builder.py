@@ -1951,23 +1951,38 @@ def _named_text(name: str, identifier: str) -> dict[str, Any]:
     }
 
 
-def _drop(name: Any, among: dict[str, Any],
+def _drop(name: Any, among: dict[str, Any] | None = None,
           remember: str = "") -> list[dict[str, Any]]:
-    """Delete the one shortcut of that name, out of a list in hand.
+    """Delete the one shortcut of that name.
+
+    `among` is a list already in hand; without one it reads the
+    library itself, which is what the update does. Reading it again
+    each time is safe here and one fewer thing to go wrong: what is
+    looked for on each turn is a name whose old copy is still there
+    and whose new copy has not arrived.
 
     `remember` names a variable to put its folder in first. Read
     before the deletion, for the obvious reason.
     """
     wanted = str(uuid.uuid4())
     named = str(uuid.uuid4())
+    listed = str(uuid.uuid4())
     loop = str(uuid.uuid4())
     branch = str(uuid.uuid4())
     inside: list[dict[str, Any]] = []
     if remember:
         inside.append(keep(remember, _property(FOLDER_OF)))
     inside.append(apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}))
+    reading: list[dict[str, Any]] = []
+    if among is None:
+        reading = [{
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        }]
+        among = action_output(listed, "Shortcuts")
     return [
         _wanted(name, wanted),
+        *reading,
         for_each(loop, among),
         _named(variable(ITEM), named),
         when_contains(
@@ -2091,14 +2106,12 @@ def catchup(language: str = "", pending: str = "",
     """
     fetched = str(uuid.uuid4())
     lines = str(uuid.uuid4())
-    listed = str(uuid.uuid4())
     loop = str(uuid.uuid4())
     parts = str(uuid.uuid4())
     named = str(uuid.uuid4())
     linked = str(uuid.uuid4())
     got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
-    held = "All my shortcuts"
     name_of = action_output(named, "Item from List")
     # What it will agree to be told. A shortcut that fetches whatever
     # address it is handed, and then deletes shortcuts named in the
@@ -2117,11 +2130,6 @@ def catchup(language: str = "", pending: str = "",
         _note(replace_note(language), str(uuid.uuid4())),
         _fetch(text(pending), fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": listed},
-        },
-        keep(held, action_output(listed, "Shortcuts")),
         for_each(loop, action_output(lines, "Split Text")),
         _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
         _item(action_output(parts, "Split Text"), 1, named),
@@ -2131,10 +2139,9 @@ def catchup(language: str = "", pending: str = "",
         # name beside it is a name this does not delete.
         *([when_contains(sound, action_output(linked, "Item from List"),
                          text(files))] if files else []),
-        *_drop(name_of, variable(held), remember=FOLDER_HELD),
+        *_drop(name_of, remember=FOLDER_HELD),
         _fetch(_just(action_output(linked, "Item from List")), got),
         _hand_over(action_output(got, "Contents of URL")),
-        _wait(),
         *_refile(name_of, FOLDER_HELD),
         *([closes("is.workflow.actions.conditional", sound)] if files
           else []),
