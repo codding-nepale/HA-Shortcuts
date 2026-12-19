@@ -783,13 +783,15 @@ class FinishView(HomeAssistantView):
         # a bare name is one that may be wearing the mark this puts
         # on a copy about to be replaced.
         lines = _pairs_for(store, phone)
-        # Every line has a tab in it, even the ones with nothing to
-        # say after it. The phone reads both halves of each line, and
-        # asking for the second half of a line that has none is
-        # "numerical argument out of domain: you asked for item 2,
-        # and the list has only 1" — which stops the run before it
-        # has tidied anything at all.
-        lines += [f"{spelling}\t"
+        # Every line has two halves, and which half is empty says
+        # what kind of line it is. A pair is "the numbered copy, the
+        # name it should take". A name on its own goes in the second
+        # half with nothing before the tab, so the passes that work
+        # on the first half pass it over without being asked to
+        # compare anything against nothing — and so that no line is
+        # ever short of a second half, which stopped a whole run with
+        # "numerical argument out of domain".
+        lines += [f"\t{spelling}"
                   for one in waiting_for(store)
                   for spelling in _both_spellings(
                       one.name.replace("\t", " ").replace("\n", " "))]

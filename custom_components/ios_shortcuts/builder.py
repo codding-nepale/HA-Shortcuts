@@ -1984,32 +1984,36 @@ BEING_REPLACED = "Being replaced"
 SHOULD_BE = "Its real name"
 
 
+# Whether the line in hand names a numbered copy that is really
+# there. Everything the first pass does is destructive, so it does
+# none of it until something has answered to that name.
+IT_IS_THERE = "The numbered copy is there"
+
+
 def finish_previous(finish: str = "") -> list[dict[str, Any]]:
     """Put right whatever the last run was cut off in the middle of.
 
-    Two kinds of mess, and the server names both rather than leaving
-    the phone to work them out from a suffix:
+    Every line has two halves, and which half is filled says what the
+    line is for.
 
-    A line with something after the tab is a numbered copy and the
-    name it should take. iOS names a copy after the name it could not
-    use, so installing by hand leaves "Evening" and "Evening 2" side
-    by side, with the old one holding the name every report
-    describes. The new one takes the old one's folder, the old one
-    goes, and then — only then, because a name cannot be taken while
-    something else holds it — the new one takes the name.
+    A numbered copy before the tab, and the name it should take
+    after: iOS names a copy after the name it could not use, so
+    installing by hand leaves "Evening" and "Evening 2" side by side,
+    the old one holding the name every report describes. The new one
+    takes the old one's folder, the old one goes, and then — only
+    then, because a name cannot be taken while something else holds
+    it — the new one takes the name.
 
-    A line with nothing after the tab is a name that may be wearing
-    the mark this puts on a copy it is about to replace. If the
-    replacement arrived, the marked one goes; if the add was refused,
-    it takes its name back and nothing was lost.
+    Nothing before the tab, and a name after: that name may be
+    wearing the mark this puts on a copy it is about to replace. If
+    the replacement arrived, the marked one goes; if the add was
+    refused, it takes its name back and nothing is lost.
 
-    Each deletion is its own, where once they were gathered into one
-    list and deleted together. That asked one question instead of
-    several, and it also meant handing the delete action a variable
-    that does not exist on a run with nothing to delete — at which
-    the Shortcuts app stops and asks which shortcut is meant. A
-    question per shortcut is better than a question nobody can
-    answer.
+    The halves are kept apart like that so that neither pass has to
+    ask whether a name is empty. A pass that works on the first half
+    simply finds nothing on a line that has none, which is what
+    "ignore this one" has to look like when the only tool is a walk
+    through the library.
     """
     told = str(uuid.uuid4())
     lines = str(uuid.uuid4())
@@ -2019,10 +2023,11 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
     parts = str(uuid.uuid4())
     numbered = str(uuid.uuid4())
     plain = str(uuid.uuid4())
+    pairing = str(uuid.uuid4())
+    renaming = str(uuid.uuid4())
     marked = str(uuid.uuid4())
     landed = str(uuid.uuid4())
     missing = str(uuid.uuid4())
-    held = str(uuid.uuid4())
     wanted = variable(BEING_REPLACED)
     its_name = variable(SHOULD_BE)
 
@@ -2035,10 +2040,13 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
             _item(action_output(parts, "Split Text"), 2, plain),
             keep(BEING_REPLACED, action_output(numbered, "Item from List")),
             keep(SHOULD_BE, action_output(plain, "Item from List")),
+            *_note_down(IT_IS_THERE, NO),
+            *_over(wanted, _note_down(IT_IS_THERE, YES)),
         ]
 
-    def move_into(folder: str) -> list[dict[str, Any]]:
-        """Put the one in hand in that folder, if there is one."""
+    def move_into() -> list[dict[str, Any]]:
+        """Put the one in hand in the folder being held, if any."""
+        folder = str(uuid.uuid4())
         return [
             _when_any(folder, variable(FOLDER_HELD)),
             apple_intent(MOVE_SHORTCUT, {
@@ -2053,35 +2061,40 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
         _split(action_output(told, "Contents of URL"), lines),
 
         # 1 — the numbered copy takes the folder of the one it
-        #     replaces, and that one goes. An empty second half
-        #     matches nothing, which is how a bare name is passed
-        #     over here.
+        #     replaces, and that one goes.
         *each(first),
+        when_is(pairing, variable(IT_IS_THERE), YES),
+        # Forgotten first, or a pair with no folder would be handed
+        # the one the pair before it was in.
+        *_note_down(FOLDER_HELD, ""),
         *_over(its_name, [keep(FOLDER_HELD, _property(FOLDER_OF))]),
-        *_over(wanted, move_into(held)),
+        *_over(wanted, move_into()),
         *_over(its_name, [
             apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
         ]),
+        closes("is.workflow.actions.conditional", pairing),
         closes("is.workflow.actions.repeat.each", first),
 
-        # 2 — a copy this shortcut stepped aside before an add.
+        # 2 — a copy this shortcut stepped aside before an add. This
+        #     pass works on the second half, which every line has.
         *each(second),
         *_note_down(ARRIVED, NO),
-        *_over(wanted, _note_down(ARRIVED, YES), suffix=STEPPED_ASIDE),
+        *_over(its_name, _note_down(ARRIVED, YES), suffix=STEPPED_ASIDE),
         when_is(marked, variable(ARRIVED), YES),
         *_note_down(ADDED, NO),
-        *_over(wanted, _note_down(ADDED, YES)),
+        *_over(its_name, _note_down(ADDED, YES)),
 
         when_is(landed, variable(ADDED), YES),
-        *_over(wanted, [
+        *_note_down(FOLDER_HELD, ""),
+        *_over(its_name, [
             keep(FOLDER_HELD, _property(FOLDER_OF)),
             apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
         ], suffix=STEPPED_ASIDE),
-        *_over(wanted, move_into(str(uuid.uuid4()))),
+        *_over(its_name, move_into()),
         closes("is.workflow.actions.conditional", landed),
 
         when_is(missing, variable(ADDED), NO),
-        *_over(wanted, [_rename(variable(ITEM), _just(wanted))],
+        *_over(its_name, [_rename(variable(ITEM), _just(its_name))],
                suffix=STEPPED_ASIDE),
         closes("is.workflow.actions.conditional", missing),
 
@@ -2091,7 +2104,9 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
         # 3 — and now that the names are free, the numbered copies
         #     take them.
         *each(third),
+        when_is(renaming, variable(IT_IS_THERE), YES),
         *_over(wanted, [_rename(variable(ITEM), _just(its_name))]),
+        closes("is.workflow.actions.conditional", renaming),
         closes("is.workflow.actions.repeat.each", third),
     ]
 
