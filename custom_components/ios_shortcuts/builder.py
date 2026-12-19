@@ -1651,6 +1651,7 @@ SHORTCUTS_APP_NAME = "Shortcuts"
 APPLE_TEAM = "0000000000"
 DELETE_SHORTCUT = "DeleteWorkflowAction"
 MOVE_SHORTCUT = "MoveShortcutToFolderAction"
+RENAME_SHORTCUT = "RenameShortcutAction"
 
 # What a shortcut answers when asked where it lives, and the
 # comparison that asks whether an answer came back at all.
@@ -1668,6 +1669,11 @@ ITSELF = "This shortcut"
 # And where the one being replaced was kept, carried across the
 # import so that the new copy lands in the same folder.
 FOLDER_HELD = "Folder it was in"
+# What the old copy is called while its replacement is on its
+# way in. Renaming it rather than deleting it is what lets the
+# new one land under the real name instead of "... 2", and
+# what leaves something to go back to if the add is refused.
+STEPPED_ASIDE = " \u27f2"
 
 # Something no shortcut name contains, wrapped around each name so
 # that "Allume La Clim" cannot match "Allume La Clim 2".
@@ -1706,21 +1712,22 @@ LINE_BREAK = "New Lines"
 COLUMN = "\t"
 
 
-def _fenced(attached: dict[str, Any]) -> dict[str, Any]:
+def _fenced(attached: dict[str, Any], suffix: str = "") -> dict[str, Any]:
     """A name read from somewhere, fenced for comparison."""
     return {
         "Value": {
-            "string": FENCE + "\ufffc" + FENCE,
+            "string": FENCE + "\ufffc" + suffix + FENCE,
             "attachmentsByRange": {f"{{{len(FENCE)}, 1}}": attached["Value"]},
         },
         "WFSerializationType": "WFTextTokenString",
     }
 
 
-def _wanted(name: Any, identifier: str) -> dict[str, Any]:
+def _wanted(name: Any, identifier: str,
+            suffix: str = "") -> dict[str, Any]:
     """The name being looked for, whether it is known here or not."""
-    held = (text(FENCE + name + FENCE) if isinstance(name, str)
-            else _fenced(name))
+    held = (text(FENCE + name + suffix + FENCE) if isinstance(name, str)
+            else _fenced(name, suffix))
     return {
         "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
         "WFWorkflowActionParameters": {
@@ -1951,6 +1958,56 @@ def _named_text(name: str, identifier: str) -> dict[str, Any]:
     }
 
 
+def _fenced_name(attached: dict[str, Any]) -> dict[str, Any]:
+    """That name with the mark that says "about to be replaced"."""
+    return {
+        "Value": {
+            "string": "\ufffc" + STEPPED_ASIDE,
+            "attachmentsByRange": {"{0, 1}": attached["Value"]},
+        },
+        "WFSerializationType": "WFTextTokenString",
+    }
+
+
+def _rename(what: dict[str, Any], called: Any) -> dict[str, Any]:
+    """Call a shortcut something else."""
+    return apple_intent(RENAME_SHORTCUT, {
+        "shortcut": what,
+        "name": called if isinstance(called, dict) else text(called),
+    })
+
+
+def _over(name: Any, doing: list[dict[str, Any]],
+          suffix: str = "") -> list[dict[str, Any]]:
+    """Walk the library and do something to the one with that name.
+
+    The library is read afresh every time. Each turn looks for a
+    different name, so there is nothing to be gained by holding on to
+    an older list and something to be lost: the copy that arrives
+    during a turn is one the next turn must be able to see.
+    """
+    wanted = str(uuid.uuid4())
+    listed = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
+    branch = str(uuid.uuid4())
+    return [
+        _wanted(name, wanted, suffix),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        for_each(loop, action_output(listed, "Shortcuts")),
+        _named(variable(ITEM), named),
+        when_contains(
+            branch, action_output(wanted, "Text"),
+            token_text([FENCE, (named, "Name"), FENCE])),
+        *doing,
+        closes("is.workflow.actions.conditional", branch),
+        closes("is.workflow.actions.repeat.each", loop),
+    ]
+
+
 def _drop(name: Any, among: dict[str, Any] | None = None,
           remember: str = "") -> list[dict[str, Any]]:
     """Delete the one shortcut of that name.
@@ -2086,23 +2143,26 @@ CATCHUP_WORD = "update"
 
 def catchup(language: str = "", pending: str = "",
             files: str = "") -> list[dict[str, Any]]:
-    """What the reporting shortcut does when it is handed a link.
+    """What the reporting shortcut does besides reporting.
 
-    Run by its automation in the middle of the night it is handed
-    nothing, reports, and stops. Run from a button here, it is handed
-    one short address and does the rest: behind that address is a line
-    per shortcut — its name, a tab, and a link to the file.
+    Run by its automation in the middle of the night it asks what is
+    waiting, is told nothing, and stops. Run after somebody pressed
+    the button, it is told: a line per shortcut, its name, a tab, and
+    a link to the file.
 
-    For each line it reads the old copy's folder, deletes it, opens
-    the new one, waits for the person to add it, and puts it back in
-    the folder the old one was in. iOS asks before adding every single
-    shortcut and nothing can spare anybody that; what this spares them
-    is doing it from a browser, one trip at a time.
+    Each turn, in this order, and the order is the whole design:
 
-    The list of what is on the phone is taken once and not read again
-    inside the loop, for the same reason as everywhere else here: the
-    copy added on one turn shares its name with the one deleted on
-    that turn.
+    1. The old copy is found, its folder noted, and it is renamed
+       out of the way rather than deleted. Nothing is destroyed
+       before its replacement exists, and the replacement can land
+       under the real name instead of "... 2".
+    2. The file is fetched and handed to the Shortcuts app, which
+       asks before adding it. iOS asks every time and nothing can
+       spare anybody that.
+    3. If the new copy is there — only then — the one that stepped
+       aside is deleted and the new one takes its folder. Refuse the
+       add and the old one is still there under a name that says
+       what happened to it.
     """
     fetched = str(uuid.uuid4())
     lines = str(uuid.uuid4())
@@ -2112,21 +2172,15 @@ def catchup(language: str = "", pending: str = "",
     linked = str(uuid.uuid4())
     got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
+    held = str(uuid.uuid4())
     name_of = action_output(named, "Item from List")
-    # What it will agree to be told. A shortcut that fetches whatever
-    # address it is handed, and then deletes shortcuts named in the
-    # answer, is a shortcut worth sending a hostile address to: a web
-    # page can open `shortcuts://run-shortcut` with an input of its
-    # choosing. So the address has to start with this server's own,
-    # and so does every link in the answer.
     return [
-        # No question is asked of what it was handed. Two comparisons
-        # have been tried there and the Shortcuts app refused both —
-        # "please choose a value for each parameter in this action" —
-        # and the question belongs elsewhere anyway: this address
-        # answers with an empty page unless somebody has just asked
-        # for an update, so on an ordinary night the loop below runs
-        # no times at all.
+        # No question is asked of what the shortcut was handed. Two
+        # comparisons were tried there and the Shortcuts app refused
+        # both — "please choose a value for each parameter in this
+        # action" — and the question belongs at the other end anyway:
+        # this address answers with an empty page unless somebody
+        # asked for an update a moment ago.
         _note(replace_note(language), str(uuid.uuid4())),
         _fetch(text(pending), fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
@@ -2134,15 +2188,36 @@ def catchup(language: str = "", pending: str = "",
         _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
         _item(action_output(parts, "Split Text"), 1, named),
         _item(action_output(parts, "Split Text"), 2, linked),
-        # And the same question of every line: a link that does not
-        # come from this server is a link this does not open, and a
-        # name beside it is a name this does not delete.
+        # A link that did not come from this server is a link this
+        # does not follow, and a name beside it is a name this does
+        # not touch.
         *([when_contains(sound, action_output(linked, "Item from List"),
                          text(files))] if files else []),
-        *_drop(name_of, remember=FOLDER_HELD),
+
+        # 1 — the old one steps aside, holding on to its folder.
+        *_over(name_of, [
+            keep(FOLDER_HELD, _property(FOLDER_OF)),
+            _rename(variable(ITEM), _fenced_name(name_of)),
+        ]),
+
+        # 2 — the new one arrives, under the name now free.
         _fetch(_just(action_output(linked, "Item from List")), got),
         _hand_over(action_output(got, "Contents of URL")),
-        *_refile(name_of, FOLDER_HELD),
+
+        # 3 — and only if it did arrive, the old one goes and the new
+        #     one takes its place in the folder.
+        *_over(name_of, [
+            *([_when_any(held, variable(FOLDER_HELD)),
+               apple_intent(MOVE_SHORTCUT, {
+                   "folder": variable(FOLDER_HELD),
+                   "shortcuts": variable(ITEM),
+               }),
+               closes("is.workflow.actions.conditional", held)]),
+            *_over(name_of, [
+                apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
+            ], suffix=STEPPED_ASIDE),
+        ]),
+
         *([closes("is.workflow.actions.conditional", sound)] if files
           else []),
         closes("is.workflow.actions.repeat.each", loop),
