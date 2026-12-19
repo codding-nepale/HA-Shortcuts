@@ -611,6 +611,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # list of places arrived that way and was thrown out whole,
         # which looked from here exactly like a phone that had sent
         # none.
+        # The cap comes first, before anything is built out of what
+        # arrived: taking the whitespace out of an unbounded string
+        # and trimming afterwards is a cap that does not hold. Twice
+        # the limit is room enough for line breaks and nothing like
+        # room for a second payload.
+        if len(packed) > limit * 2:
+            return None
         try:
             return base64.b64decode("".join(packed.split())[:limit],
                                     validate=True)
