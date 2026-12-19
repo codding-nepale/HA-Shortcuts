@@ -1505,6 +1505,12 @@ SHORTCUTS_APP = "com.apple.shortcuts"
 SHORTCUTS_APP_NAME = "Shortcuts"
 APPLE_TEAM = "0000000000"
 DELETE_SHORTCUT = "DeleteWorkflowAction"
+MOVE_SHORTCUT = "MoveShortcutToFolderAction"
+
+# What a shortcut answers when asked where it lives, and the
+# comparison that asks whether an answer came back at all.
+FOLDER_OF = "Folder"
+HAS_ANY_VALUE = 100
 
 # What the collected shortcuts are held in while the loop runs. It is
 # a variable name, so it is what somebody reading the shortcut on the
@@ -1514,6 +1520,9 @@ DOOMED = "Shortcuts to replace"
 # because the first list is already spent by then and appending to it
 # would hand the last deletion both.
 ITSELF = "This shortcut"
+# And where the one being replaced was kept, carried across the
+# import so that the new copy lands in the same folder.
+FOLDER_HELD = "Folder it was in"
 
 # Something no shortcut name contains, wrapped around each name so
 # that "Allume La Clim" cannot match "Allume La Clim 2".
@@ -1612,26 +1621,116 @@ def _wait() -> dict[str, Any]:
     }
 
 
-def _drop(name: str, among: dict[str, Any]) -> list[dict[str, Any]]:
-    """Delete the one shortcut of that name, out of a list in hand."""
+def _property(name: str, of: str = ITEM) -> dict[str, Any]:
+    """One property of a variable, the way the editor reads one.
+
+    A shortcut in a list is an object, not a name: asked for its
+    Folder it answers with the folder itself, which can then be handed
+    straight to the action that moves a shortcut into one. Nothing
+    here has to know what a folder looks like — it is carried from the
+    one that is leaving to the one that arrives.
+    """
+    return {
+        "Value": {
+            "Type": "Variable",
+            "VariableName": of,
+            "Aggrandizements": [{
+                "Type": "WFPropertyVariableAggrandizement",
+                "PropertyName": name,
+            }],
+        },
+        "WFSerializationType": "WFTextTokenAttachment",
+    }
+
+
+def _when_any(group: str, probe: dict[str, Any]) -> dict[str, Any]:
+    """Open a branch taken only when that variable holds something.
+
+    A shortcut sitting in no folder answers nothing when asked for
+    one, and moving something into nothing is an error rather than a
+    no-op.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFCondition": HAS_ANY_VALUE,
+            "WFInput": {"Type": "Variable", "Variable": probe},
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+def _named_text(name: str, identifier: str) -> dict[str, Any]:
+    """The name to look for, fenced so that a longer one cannot match."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+        "WFWorkflowActionParameters": {
+            "WFTextActionText": text(FENCE + name + FENCE),
+            "UUID": identifier,
+        },
+    }
+
+
+def _drop(name: str, among: dict[str, Any],
+          remember: str = "") -> list[dict[str, Any]]:
+    """Delete the one shortcut of that name, out of a list in hand.
+
+    `remember` names a variable to put its folder in first. Read
+    before the deletion, for the obvious reason.
+    """
     wanted = str(uuid.uuid4())
     named = str(uuid.uuid4())
     loop = str(uuid.uuid4())
     branch = str(uuid.uuid4())
+    inside: list[dict[str, Any]] = []
+    if remember:
+        inside.append(keep(remember, _property(FOLDER_OF)))
+    inside.append(apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}))
     return [
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-            "WFWorkflowActionParameters": {
-                "WFTextActionText": text(FENCE + name + FENCE),
-                "UUID": wanted,
-            },
-        },
+        _named_text(name, wanted),
         for_each(loop, among),
         _named(variable(ITEM), named),
         when_contains(
             branch, action_output(wanted, "Text"),
             token_text([FENCE, (named, "Name"), FENCE])),
-        apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
+        *inside,
+        closes("is.workflow.actions.conditional", branch),
+        closes("is.workflow.actions.repeat.each", loop),
+    ]
+
+
+def _refile(name: str, folder: str) -> list[dict[str, Any]]:
+    """Put the shortcut that just arrived back where the old one was.
+
+    The list is read again here, and has to be: what is being looked
+    for did not exist a moment ago. The one it finds is the new copy —
+    the old one of that name was deleted before the import.
+    """
+    listed = str(uuid.uuid4())
+    wanted = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
+    branch = str(uuid.uuid4())
+    held = str(uuid.uuid4())
+    return [
+        _named_text(name, wanted),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        for_each(loop, action_output(listed, "Shortcuts")),
+        _named(variable(ITEM), named),
+        when_contains(
+            branch, action_output(wanted, "Text"),
+            token_text([FENCE, (named, "Name"), FENCE])),
+        _when_any(held, variable(folder)),
+        apple_intent(MOVE_SHORTCUT, {
+            "folder": variable(folder),
+            "shortcuts": variable(ITEM),
+        }),
+        closes("is.workflow.actions.conditional", held),
         closes("is.workflow.actions.conditional", branch),
         closes("is.workflow.actions.repeat.each", loop),
     ]
@@ -1676,9 +1775,10 @@ def replacer(names: list[str], links: list[str], myself: str,
         keep(held, action_output(listed, "Shortcuts")),
     ]
     for name, link in zip(names, links):
-        done.extend(_drop(name, among))
+        done.extend(_drop(name, among, remember=FOLDER_HELD))
         done.append(_opens(link))
         done.append(_wait())
+        done.extend(_refile(name, FOLDER_HELD))
     done.extend(_drop(myself, among))
     return done
 
