@@ -2067,6 +2067,7 @@ def _looks_around(event: str, device: str,
     counted = str(uuid.uuid4())
     first = str(uuid.uuid4())
     named = str(uuid.uuid4())
+    fenced = str(uuid.uuid4())
     return [
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
@@ -2082,9 +2083,18 @@ def _looks_around(event: str, device: str,
         },
         _item(action_output(listed, "Shortcuts"), 1, first),
         _named(action_output(first, "Item from List"), named),
+        # Fenced, which is the form the comparison actually sees.
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+            "WFWorkflowActionParameters": {
+                "UUID": fenced,
+                "WFTextActionText": token_text(
+                    [FENCE, (named, "Name"), FENCE]),
+            },
+        },
         _tells(event, device, called, "library",
                action_output(counted, "Count"),
-               action_output(named, "Name")),
+               action_output(fenced, "Text")),
     ]
 
 
@@ -2127,6 +2137,7 @@ def finish_previous(finish: str = "", telling: str = "",
     marked = str(uuid.uuid4())
     landed = str(uuid.uuid4())
     missing = str(uuid.uuid4())
+    asking = str(uuid.uuid4())
     wanted = variable(BEING_REPLACED)
     its_name = variable(SHOULD_BE)
 
@@ -2141,8 +2152,12 @@ def finish_previous(finish: str = "", telling: str = "",
             keep(SHOULD_BE, action_output(plain, "Item from List")),
             *_note_down(IT_IS_THERE, NO),
             *_over(wanted, _note_down(IT_IS_THERE, YES)),
-            *([_tells(telling, device, called, "line",
-                      action_output(numbered, "Item from List"),
+            # What the comparison is handed on the left, fenced, and
+            # what it concluded. Reported together because either on
+            # its own has explained nothing so far.
+            *([_wanted(wanted, asking),
+               _tells(telling, device, called, "line",
+                      action_output(asking, "Text"),
                       variable(IT_IS_THERE))] if telling else []),
         ]
 
