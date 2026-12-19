@@ -837,11 +837,11 @@ def _clean(value: Any, limit: int) -> str:
     """
     text = "" if value is None else str(value)
     text = "".join(c for c in text if c.isprintable())
-    # Composed, always. A phone sent back "Monte Le Son Du Décodeur 2"
-    # with the accent written as a letter and a mark of its own, while
-    # the same name here had it as one character. The two look
-    # identical and compare unequal, so the copy was not recognised as
-    # a copy and was kept as a shortcut of its own.
+    # Composed, always. A phone sent a name back with its accent
+    # written as a letter and a mark of its own, while the same name
+    # here had it as one character. The two look identical and
+    # compare unequal, so iOS's numbered copy was not recognised as a
+    # copy and was kept as a shortcut of its own.
     return unicodedata.normalize("NFC", text.strip())[:limit]
 
 

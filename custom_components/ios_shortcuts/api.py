@@ -595,10 +595,13 @@ def asked_for(hass: HomeAssistant, device_id: str) -> bool:
 # standing between a person and six import sheets stacked on top of
 # one another.
 #
-# Long enough to read a sheet and tap Add — and an add ends the wait
-# early anyway, since what was installed leaves the queue — short
-# enough that refusing one does not hold up the rest for long.
-OFFER_HOLDS_FOR = 45
+# Long enough that two runs starting together do not both get work,
+# short enough to be invisible to a person. An add normally ends the
+# wait early anyway — what was installed leaves the queue on the next
+# report, and the floor is free at once — so this only ever bites
+# when something did not land, and then it should bite briefly:
+# somebody who taps again a few seconds later means it.
+OFFER_HOLDS_FOR = 20
 
 
 def _offered(hass: HomeAssistant, device_id: str) -> tuple[str, Any] | None:

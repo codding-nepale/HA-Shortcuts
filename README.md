@@ -396,10 +396,25 @@ A link made by `ios_shortcuts.inventory_link` from an automation has
 nobody reading it, so it uses the server's language unless its
 `language` field says otherwise.
 
-In the Shortcuts app: **Automation** → **+** → **Time of Day** → pick
-a time and *Daily* → **Next** → **New Blank Automation** → **Run
-Shortcut**, and choose the reporting one. Turn **Run Immediately** on
-and **Notify When Run** off, or it will ask permission every morning.
+On iOS 27 the automation travels inside the file: the reporting
+shortcut arrives carrying a nightly one of its own, switched off.
+Open it, tick the box, and that is the whole of it — Apple gives no
+way to arrive switched on.
+
+On anything older, make it by hand. In the Shortcuts app:
+**Automation** → **+** → **Time of Day** → pick a time and *Daily* →
+**Next** → **New Blank Automation** → **Run Shortcut**, and choose
+the reporting one. Turn **Run Immediately** on and **Notify When
+Run** off, or it will ask permission every morning.
+
+An automation on **App → Shortcuts → Is Opened** looks like a way to
+make an update run itself, since tapping Add brings that app to the
+front. It is not: a run an automation starts has no screen, and the
+card that offers to add a shortcut is one. It fails with *ToolKit
+client implementation did not implement a ToolDialogHandler*. The
+nightly automation is safe for the same reason it is useful — it
+shows nothing, and is told nothing unless a button was pressed
+minutes before.
 
 The other way round works too — call the action from Home Assistant
 on whatever rhythm you like:
@@ -457,19 +472,71 @@ Four rules worth stating plainly:
   shortcut at all, one that never mentions Home Assistant anywhere —
   somebody's medication reminder is not our business — and one past
   the caps below.
-- **Nothing is deleted from the phone.** *Remove* removes the recipe
-  here. Installing an edited shortcut adds a second copy rather than
-  replacing the first, which iOS names "Evening 2"; the old one is
-  deleted in the Shortcuts app, by hand. No app can do either for you.
+- **Nothing here deletes from the phone; the shortcut on the phone
+  can.** *Remove* removes the recipe here, and no app may touch the
+  Shortcuts library — but a shortcut, running inside that app, may.
+  So installing by hand still leaves two copies, the second named
+  "Evening 2" by iOS, while the reporting shortcut tidies that up on
+  its next run. See *Keeping the phone up to date* below.
 
 This is also the repair for a shortcut built before 0.5.0, which the
 Shortcuts app shows as **Unknown Action**: it comes back in the old
 shape, is written in the current one, and installing it again replaces
 what the app could not read.
 
+## Keeping the phone up to date
+
+Edit a recipe here and the phone is now behind: the panel says so,
+and says which ones. Getting them across is one tap on **Update the
+shortcuts on this phone** — and then one tap on **Add Shortcut** per
+shortcut, which Apple requires and nothing can spare anybody.
+
+What happens between those taps is worth knowing, because it is
+shaped entirely by one fact: **tapping Add ends the run that offered
+it.** The Shortcuts app comes to the front to show what it has just
+added, and whatever was running stops there. Three ways of handing a
+file over were tried on a phone — opening its link, handing it to
+the Shortcuts app, and the quick-look preview — and all three end
+the same way. There is no fourth, and an automation cannot be the
+one to offer it either: a run an automation starts has no screen,
+and the card that offers to add a shortcut is a screen.
+
+So a run installs one shortcut, and the design is built around that:
+
+1. The phone asks this server what is waiting. It is told **one**,
+   and told nothing at all unless somebody pressed the button in the
+   last ten minutes.
+2. The copy already on the phone is renamed with a mark on the end,
+   which frees the real name. This matters more than it sounds: if
+   the name is taken, iOS calls the new copy "Evening 2", the old one
+   keeps the name the report describes, and the queue can never go
+   down however many times anybody taps.
+3. The file is fetched and shown. Somebody taps Add, and the run ends.
+4. The **next** run finishes the job: the marked copy is deleted, the
+   new one takes its folder and its name, and if the add was refused
+   instead, the marked one gets its name back. Those deletions are
+   gathered so that a run asks once rather than once per shortcut.
+   The same pass clears up numbered copies left by any earlier
+   version, or by installing one by hand from the panel.
+5. Then it reports, which is what takes the installed one off the
+   queue, and Home Assistant answers the report with a fresh
+   notification while anything is still waiting. So carrying on is a
+   tap on the notification and a tap on Add, until the notifications
+   stop.
+
+The button carries a **beta** label, and will until it has earned
+otherwise. Installing one shortcut at a time from its own row works
+without any of this machinery and is the thing to fall back on.
+
+There is no bulk import on iOS, for anybody: Apple stopped letting a
+`.shortcut` file be imported from the Files app in iOS 13, and the
+`shortcuts://import-shortcut` scheme only accepts links it hosts
+itself. A Mac can take thirty files at once and iCloud carries them
+to the phone; that is the whole of it.
+
 ## From automations and scripts
 
-Three actions return a link:
+Four actions return a link:
 
 ```yaml
 action: ios_shortcuts.link
@@ -484,9 +551,11 @@ page, and `ios_shortcuts.inventory_link` — which wants a `device` —
 one for the reporting shortcut above. All three are handy for sending
 to a phone by notification rather than reading a URL off a screen.
 
-A fourth, `ios_shortcuts.refresh`, returns nothing and sends the
-tap-to-report notification itself, which is what **Ask for a fresh
-report** does. This is for a rhythm of your own.
+Two more return nothing and put a notification on the phone
+themselves. `ios_shortcuts.refresh` sends the tap-to-report one,
+which is what **Ask for a fresh report** does — for a rhythm of your
+own. `ios_shortcuts.send_update`, which also wants a `device`, sends
+the one that starts an update, and refuses if nothing is waiting.
 
 The link-returning ones are useful with the companion app's
 notification action:
@@ -518,14 +587,29 @@ except where noted.
 | `GET` | `inventory?device={id}` | The one signed reporting shortcut, with its instructions in the server's language |
 | `POST` | `refresh` | Notifies that phone, so a tap there runs the reporting shortcut |
 | `GET` | `file/{id}` | The signed `.shortcut` — reached by signed link |
+| `GET` | `pending/{key}` | The one shortcut waiting for that phone: its name, a tab, a link to its file — reached with the phone's own secret |
+| `GET` | `finish/{key}` | The names of the replacements that may be half done, for the tidy-up — same secret |
 | `GET` | `install` | The page Safari opens, which fetches the profile — reached by signed link |
 | `GET` | `profile` | The certificate profile itself — reached by signed link |
 
-The last three are what the phone opens. Safari carries no Home
-Assistant token, so they are reached through a link Home Assistant
-signed itself; the signature is checked before the request ever arrives
-here. `install` mints the `profile` link it points at, there and then,
-against the token the request came in with.
+`file`, `install` and `profile` are what the phone opens. Safari
+carries no Home Assistant token, so they are reached through a link
+Home Assistant signed itself; the signature is checked before the
+request ever arrives here. `install` mints the `profile` link it
+points at, there and then, against the token the request came in
+with.
+
+`pending` and `finish` carry a secret of the phone's own instead —
+thirty-two hexadecimal characters, made once, kept in this
+integration's storage, never returned to the panel and never logged.
+They have to: Home Assistant's signing secret is made in memory at
+startup and never written down, so every restart invalidates every
+link signed before it, and these two addresses are written into a
+shortcut on a phone and expected to work for months. What the secret
+buys whoever holds it is the names waiting for one phone and one
+signed file link, in the ten minutes after somebody pressed the
+button; installing still needs a person to tap Add. Turning that
+phone's trust off in the panel throws the secret away.
 
 ## The signing binaries
 
