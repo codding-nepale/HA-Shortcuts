@@ -469,6 +469,8 @@ JSON_FILE = "public.json"
 # "contains", and is how a shortcut is read for a trace of the Home
 # Assistant app.
 CONTAINS = 99
+# And the one that asks whether a thing is exactly that thing.
+IS = 4
 # And the one that asks about the start of a piece of text,
 # which is what checking an address needs: "contains" is true
 # of https://elsewhere.example/?x=https://here/ as well.
@@ -1958,6 +1960,102 @@ def _named_text(name: str, identifier: str) -> dict[str, Any]:
     }
 
 
+# How long to give somebody to tap "Add Shortcut", and how often to
+# look. Thirty seconds of looking, a second and a half apart: long
+# enough to read what is being added, short enough that refusing one
+# does not feel like the shortcut has hung.
+WAITING_TURNS = 20
+WAITING_PAUSE = 1.5
+
+# What the waiting is told to look for, and what it says when it has.
+ARRIVED = "It arrived"
+YES, NO = "yes", "no"
+
+
+def _says(value: str, identifier: str) -> dict[str, Any]:
+    """A piece of text, to put in a variable."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+        "WFWorkflowActionParameters": {
+            "WFTextActionText": text(value),
+            "UUID": identifier,
+        },
+    }
+
+
+def _note_down(name: str, value: str) -> list[dict[str, Any]]:
+    """Put a plain word in a variable, the way the editor does it."""
+    said = str(uuid.uuid4())
+    return [_says(value, said), keep(name, action_output(said, "Text"))]
+
+
+def when_is(group: str, probe: dict[str, Any],
+            value: str) -> dict[str, Any]:
+    """Open a branch taken only when `probe` is exactly that word."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFCondition": IS,
+            "WFConditionalActionString": text(value),
+            "WFInput": {"Type": "Variable", "Variable": probe},
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+def _repeat(group: str, times: int) -> dict[str, Any]:
+    """Open a loop that runs a fixed number of times."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.repeat.count",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFRepeatCount": times,
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+def _pause(seconds: float) -> dict[str, Any]:
+    """Wait, in seconds."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.delay",
+        "WFWorkflowActionParameters": {
+            "WFDelayTime": seconds,
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
+def _until_it_lands(name: Any) -> list[dict[str, Any]]:
+    """Hold here until that shortcut appears, or until it is plainly
+    not going to.
+
+    The Shortcuts app does not block while it asks whether to add a
+    shortcut, and the action meant for this — wait until you come
+    back — waits for a return from an app nobody left. So the waiting
+    is done by looking: is it there yet? Thirty times a minute's
+    patience, and then on with the next one, because an add that was
+    refused is a thing to carry on past rather than hang on.
+    """
+    turning = str(uuid.uuid4())
+    still = str(uuid.uuid4())
+    again = str(uuid.uuid4())
+    return [
+        *_note_down(ARRIVED, NO),
+        _repeat(turning, WAITING_TURNS),
+        when_is(still, variable(ARRIVED), NO),
+        *_over(name, _note_down(ARRIVED, YES)),
+        when_is(again, variable(ARRIVED), NO),
+        _pause(WAITING_PAUSE),
+        closes("is.workflow.actions.conditional", again),
+        closes("is.workflow.actions.conditional", still),
+        closes("is.workflow.actions.repeat.count", turning),
+    ]
+
+
 def _fenced_name(attached: dict[str, Any]) -> dict[str, Any]:
     """That name with the mark that says "about to be replaced"."""
     return {
@@ -2173,6 +2271,7 @@ def catchup(language: str = "", pending: str = "",
     got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
     held = str(uuid.uuid4())
+    back = str(uuid.uuid4())
     name_of = action_output(named, "Item from List")
     return [
         # No question is asked of what the shortcut was handed. Two
@@ -2203,6 +2302,17 @@ def catchup(language: str = "", pending: str = "",
         # 2 — the new one arrives, under the name now free.
         _fetch(_just(action_output(linked, "Item from List")), got),
         _hand_over(action_output(got, "Contents of URL")),
+        # One at a time. Without this the next line runs while the
+        # question is still on screen, thirty of them stack up, and
+        # answering the last one dismisses the lot.
+        *_until_it_lands(name_of),
+        # Refused, or never answered: the one that stepped aside is
+        # put back under its own name. Nothing was lost and nothing
+        # is left wearing a mark about a replacement that never came.
+        when_is(back, variable(ARRIVED), NO),
+        *_over(name_of, [_rename(variable(ITEM), _just(name_of))],
+               suffix=STEPPED_ASIDE),
+        closes("is.workflow.actions.conditional", back),
 
         # 3 — and only if it did arrive, the old one goes and the new
         #     one takes its place in the folder.
