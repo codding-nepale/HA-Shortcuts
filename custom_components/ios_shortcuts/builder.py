@@ -2054,6 +2054,40 @@ def _tells(event: str, device: str, called: str,
     })
 
 
+def _looks_around(event: str, device: str,
+                  called: str) -> list[dict[str, Any]]:
+    """Say how much of the library is in view, and what it is called.
+
+    A name looked for and not found can mean the name is wrong, the
+    comparison is wrong, or there is nothing to compare against. The
+    first two have been ruled out by what the phone reported back;
+    this rules on the third, which nothing else can see.
+    """
+    listed = str(uuid.uuid4())
+    counted = str(uuid.uuid4())
+    first = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    return [
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.count",
+            "WFWorkflowActionParameters": {
+                "UUID": counted,
+                "WFCountType": "Items",
+                "Input": action_output(listed, "Shortcuts"),
+            },
+        },
+        _item(action_output(listed, "Shortcuts"), 1, first),
+        _named(action_output(first, "Item from List"), named),
+        _tells(event, device, called, "library",
+               action_output(counted, "Count"),
+               action_output(named, "Name")),
+    ]
+
+
 def finish_previous(finish: str = "", telling: str = "",
                     device: str = "", called: str = "") -> list[dict[str, Any]]:
     """Put right whatever the last run was cut off in the middle of.
@@ -2125,6 +2159,7 @@ def finish_previous(finish: str = "", telling: str = "",
         ]
 
     return [
+        *(_looks_around(telling, device, called) if telling else []),
         _fetch(text(finish), told),
         _split(action_output(told, "Contents of URL"), lines),
 
