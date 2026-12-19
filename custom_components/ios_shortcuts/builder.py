@@ -101,18 +101,31 @@ def text(value: str) -> dict[str, Any]:
     }
 
 
-def token_text(parts: list[str | tuple[str, str]]) -> dict[str, Any]:
+def token_text(
+        parts: list[str | tuple[str, str] | dict[str, Any]],
+) -> dict[str, Any]:
     """Text mixing literals with earlier actions' outputs.
 
-    Each part is either a string or the (uuid, output name) pair of an
-    earlier action. An output takes exactly one character, and the
-    attachment table says which one.
+    Each part is either a string, the (uuid, output name) pair of an
+    earlier action, or an attachment already made — a variable, a
+    property, an output. An attachment takes exactly one character,
+    and the table says which one.
+
+    Taking the ready-made kind matters: handed one and left to unpack
+    it as a pair, this quietly took its two keys for a name and an
+    output, wrote a reference to something called "Value", and
+    produced text that came out empty wherever the interesting part
+    should have been.
     """
     string = ""
     attachments: dict[str, Any] = {}
     for part in parts:
         if isinstance(part, str):
             string += part
+            continue
+        if isinstance(part, dict):
+            attachments[f"{{{len(string)}, 1}}"] = part["Value"]
+            string += SLOT
             continue
         identifier, output = part
         attachments[f"{{{len(string)}, 1}}"] = {
