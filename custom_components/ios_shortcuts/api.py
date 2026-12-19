@@ -669,17 +669,24 @@ class FinishView(HomeAssistantView):
     # The secret in the address is the whole of the authorisation,
     # and it has to be: see `ShortcutStore.queue_key`. What it buys
     # whoever holds it is the names of the shortcuts waiting for one
-    # phone, in the ten minutes after somebody pressed the button.
+    # phone — names, and nothing else.
     requires_auth = False
 
     async def get(self, request: web.Request, key: str) -> web.Response:
-        hass: HomeAssistant = request.app[KEY_HASS]
         store = _store(request)
         if not store.certificate_installed:
             return web.Response(status=409, text=CERTIFICATE_REQUIRED)
 
+        # No ten-minute window here, and that was a real fault: the
+        # queue is gated because an unattended run must not open
+        # import cards at a sleeping phone, but tidying up shows
+        # nothing and asks nothing. Gated, it could only ever run
+        # inside the window — so a shortcut run by hand, or run after
+        # the window closed while somebody was tapping Add, left the
+        # phone with a numbered copy beside the original for ever,
+        # and the queue never went down.
         phone = store.device_for_key(key)
-        if phone is None or not asked_for(hass, phone.id):
+        if phone is None:
             return web.Response(text="", headers=PLAIN_LINES)
         names = [one.name.replace("\t", " ").replace("\n", " ")
                  for one in waiting_for(store)]
