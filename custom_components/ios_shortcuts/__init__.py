@@ -666,9 +666,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # order. Its own list, so that a phone too old to send it — or
         # a text that would not build — costs the places and not the
         # names.
-        found = _unpacked(str(data.get("places", "")), MAX_REPORTED_BYTES)
+        sent = str(data.get("places", ""))
+        found = _unpacked(sent, MAX_REPORTED_BYTES)
         places = [one.strip() for one in
                   (found or b"").decode("utf-8", "replace").splitlines()]
+        # Said out loud rather than swallowed. Without the places
+        # nothing can be tidied on that phone, and the difference
+        # between "the phone sent none" and "this end threw them
+        # away" is the whole of the problem when it happens.
+        if sent and found is None:
+            _LOGGER.warning(
+                "A phone sent %d characters of places and none of it "
+                "could be read", len(sent))
+        elif places and len(places) != len(names):
+            _LOGGER.warning(
+                "A phone sent %d names and %d places; they have to "
+                "match, so the places were left", len(names), len(places))
         # Both lists go over as they came, line for line. Dropping
         # the blanks here and not there would shift one against the
         # other, and a place that has slipped by one names a
