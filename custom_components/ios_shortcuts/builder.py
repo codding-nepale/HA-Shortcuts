@@ -1898,6 +1898,36 @@ def _note_down(name: str, value: str) -> list[dict[str, Any]]:
     return [_says(value, said), keep(name, action_output(said, "Text"))]
 
 
+def when_same(group: str, probe: dict[str, Any],
+              needle: dict[str, Any]) -> dict[str, Any]:
+    """Open a branch taken only when `probe` is exactly that text.
+
+    The text being compared against is a token here, not a literal:
+    a name read from somewhere else, fenced. That is the one shape
+    the Shortcuts app is known to honour, because its own editor
+    writes it — a conditional comparing an action's output with a
+    variable, with "is" as the comparison.
+
+    "Contains", handed the same kind of value, matched nothing at
+    all. Every name this looked for came back not found, on a phone
+    whose library held it: a hundred and twenty lines, every one of
+    them "no". With fences either side there is nothing to be gained
+    from containment anyway — a fenced name is in a fenced name only
+    when the two are the same.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+        "WFWorkflowActionParameters": {
+            "GroupingIdentifier": group,
+            "WFControlFlowMode": 0,
+            "WFCondition": IS,
+            "WFConditionalActionString": needle,
+            "WFInput": {"Type": "Variable", "Variable": probe},
+            "UUID": str(uuid.uuid4()),
+        },
+    }
+
+
 def when_is(group: str, probe: dict[str, Any],
             value: str) -> dict[str, Any]:
     """Open a branch taken only when `probe` is exactly that word."""
@@ -1961,7 +1991,7 @@ def _over(name: Any, doing: list[dict[str, Any]],
         },
         for_each(loop, action_output(listed, "Shortcuts")),
         _named(variable(ITEM), named),
-        when_contains(
+        when_same(
             branch, action_output(wanted, "Text"),
             token_text([FENCE, (named, "Name"), FENCE])),
         *doing,
