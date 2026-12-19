@@ -1710,6 +1710,7 @@ def apple_intent(identifier: str,
 # its link either side of a tab. Both are chosen for being characters
 # no shortcut name contains.
 LINE_BREAK = "New Lines"
+COLUMN = "\t"
 def _fenced(attached: dict[str, Any], suffix: str = "") -> dict[str, Any]:
     """A name read from somewhere, fenced for comparison."""
     return {
@@ -1743,6 +1744,20 @@ def _fetch(url: dict[str, Any], identifier: str) -> dict[str, Any]:
             "UUID": identifier,
             "WFHTTPMethod": "GET",
             "WFURL": url,
+        },
+    }
+
+
+def _item(source: dict[str, Any], index: int,
+          identifier: str) -> dict[str, Any]:
+    """One item out of a list, counted from one as the app counts."""
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.getitemfromlist",
+        "WFWorkflowActionParameters": {
+            "UUID": identifier,
+            "WFInput": source,
+            "WFItemSpecifier": "Item At Index",
+            "WFItemIndex": index,
         },
     }
 
@@ -1843,6 +1858,9 @@ def _when_any(group: str, probe: dict[str, Any]) -> dict[str, Any]:
 
 # What the waiting is told to look for, and what it says when it has.
 ARRIVED = "It arrived"
+# And whether the replacement itself is there, which is a different
+# question from whether the old one is still wearing its mark.
+ADDED = "The new one is here"
 YES, NO = "yes", "no"
 
 
@@ -1876,6 +1894,23 @@ def when_is(group: str, probe: dict[str, Any],
             "WFInput": {"Type": "Variable", "Variable": probe},
             "UUID": str(uuid.uuid4()),
         },
+    }
+
+
+def _marked(attached: dict[str, Any]) -> dict[str, Any]:
+    """That name with the mark that says "being replaced".
+
+    What it is for is the name it gives up. With the real one free,
+    the copy about to be added is called what it should be called
+    instead of that name and a two, which is how a library fills with
+    numbers and how a queue stops going down.
+    """
+    return {
+        "Value": {
+            "string": "\ufffc" + STEPPED_ASIDE,
+            "attachmentsByRange": {"{0, 1}": attached["Value"]},
+        },
+        "WFSerializationType": "WFTextTokenString",
     }
 
 
@@ -1920,8 +1955,21 @@ def _over(name: Any, doing: list[dict[str, Any]],
 
 # What iOS calls a shortcut whose name is already taken. Measured,
 # not assumed: every import of a name already in the library has come
-# back as that name, a space, and a two.
+# back as that name, a space, and a two. Nothing here makes one of
+# these any more — the name is freed before the add — but phones
+# carry them from earlier versions, and they are cleaned up.
 IOS_COPY = " 2"
+
+# And the mark this puts on a copy that is about to be replaced. The
+# point of it is the name it gives up: with the real name free, what
+# arrives is called what it should be called, and no "... 2" is ever
+# made. The marked copy is swept up on the next run.
+STEPPED_ASIDE = " \u27f2"
+
+# Where those are gathered before going, so that a whole run's worth
+# is one deletion and one question rather than one of each per
+# shortcut.
+DOOMED = "Old copies"
 
 
 # The variable holding the name being put right, while the library
@@ -1932,35 +1980,36 @@ BEING_REPLACED = "Being replaced"
 
 
 def finish_previous(finish: str = "") -> list[dict[str, Any]]:
-    """Finish the replacements the Shortcuts app interrupted.
+    """Put right whatever the last run was cut off in the middle of.
 
-    Adding a shortcut brings that app to the front and ends whatever
-    was running, which used to be the end of the story: the new copy
-    sat there called "Something 2", the old one kept the real name,
-    and the new one was nowhere near the folder the old one lived in.
+    What it is told is the queue: every name still waiting, which is
+    where a half-done swap necessarily is, since what the phone keeps
+    reporting is the old copy. Per name, two things can be found.
 
-    Nothing on the phone remembers which name that was. This asks,
-    and what it is told is every name still waiting — not the last
-    one offered. The difference matters: the last one offered lives
-    in this server's memory and a restart forgets it, while the queue
-    is written down. Anything left half-swapped by a run that was cut
-    off, however long ago, is put right the next time somebody taps.
+    A copy wearing the mark, which is this shortcut's own doing: it
+    steps the old one aside before offering the new, so that the real
+    name is free and what arrives is called what it should be called.
+    If the new one is there, the marked one goes and the new one
+    takes its folder; if the add was refused, the marked one gets its
+    name back and nothing was lost.
 
-    Per name, and only if the new copy really is there:
+    Or a numbered copy, which is what iOS makes when a name is taken.
+    Nothing here makes those any more, but phones carry them from
+    earlier versions — sometimes three deep — so the old one goes,
+    and the numbered one takes its folder and its name.
 
-    1. the old one goes, its folder noted on the way out;
-    2. the new one takes its place in that folder;
-    3. and finally its name.
-
-    In that order, because the name cannot be taken while the old one
-    still holds it, and because deleting first and finding nothing to
-    rename would be the one outcome worth avoiding — hence the check
-    that comes before any of it.
+    The marked copies are gathered and deleted together at the end:
+    iOS asks before deleting a shortcut, and one question for a run
+    is better than one per shortcut.
     """
     told = str(uuid.uuid4())
     lines = str(uuid.uuid4())
     loop = str(uuid.uuid4())
-    found = str(uuid.uuid4())
+    numbered = str(uuid.uuid4())
+    marked = str(uuid.uuid4())
+    landed = str(uuid.uuid4())
+    missing = str(uuid.uuid4())
+    anything = str(uuid.uuid4())
     held = str(uuid.uuid4())
     wanted = variable(BEING_REPLACED)
     return [
@@ -1968,9 +2017,14 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
         _split(action_output(told, "Contents of URL"), lines),
         for_each(loop, action_output(lines, "Split Text")),
         keep(BEING_REPLACED, variable(ITEM)),
+
+        # 1 — a numbered copy, left by a version that added before it
+        #     made room. The old one goes at once rather than into the
+        #     bucket: the numbered one is about to take its name, and
+        #     two shortcuts of one name is how iOS starts numbering.
         *_note_down(ARRIVED, NO),
         *_over(wanted, _note_down(ARRIVED, YES), suffix=IOS_COPY),
-        when_is(found, variable(ARRIVED), YES),
+        when_is(numbered, variable(ARRIVED), YES),
         *_over(wanted, [
             keep(FOLDER_HELD, _property(FOLDER_OF)),
             apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
@@ -1984,8 +2038,47 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
             closes("is.workflow.actions.conditional", held),
             _rename(variable(ITEM), _just(wanted)),
         ], suffix=IOS_COPY),
-        closes("is.workflow.actions.conditional", found),
+        closes("is.workflow.actions.conditional", numbered),
+
+        # 2 — a copy this shortcut stepped aside before an add.
+        *_note_down(ARRIVED, NO),
+        *_over(wanted, _note_down(ARRIVED, YES), suffix=STEPPED_ASIDE),
+        when_is(marked, variable(ARRIVED), YES),
+
+        *_note_down(ADDED, NO),
+        *_over(wanted, _note_down(ADDED, YES)),
+
+        # It arrived: the new one takes the folder, the marked one
+        # joins the bucket.
+        when_is(landed, variable(ADDED), YES),
+        *_over(wanted, [
+            keep(FOLDER_HELD, _property(FOLDER_OF)),
+            add_to(DOOMED, variable(ITEM)),
+        ], suffix=STEPPED_ASIDE),
+        *_over(wanted, [
+            _when_any(held, variable(FOLDER_HELD)),
+            apple_intent(MOVE_SHORTCUT, {
+                "folder": variable(FOLDER_HELD),
+                "shortcuts": variable(ITEM),
+            }),
+            closes("is.workflow.actions.conditional", held),
+        ]),
+        closes("is.workflow.actions.conditional", landed),
+
+        # It did not: the add was refused or never answered, so the
+        # one that stepped aside takes its name back.
+        when_is(missing, variable(ADDED), NO),
+        *_over(wanted, [_rename(variable(ITEM), _just(wanted))],
+               suffix=STEPPED_ASIDE),
+        closes("is.workflow.actions.conditional", missing),
+
+        closes("is.workflow.actions.conditional", marked),
         closes("is.workflow.actions.repeat.each", loop),
+
+        # One deletion for the lot, and one question.
+        _when_any(anything, variable(DOOMED)),
+        apple_intent(DELETE_SHORTCUT, {"entities": variable(DOOMED)}),
+        closes("is.workflow.actions.conditional", anything),
     ]
 
 
@@ -1995,36 +2088,40 @@ def catchup(language: str = "", pending: str = "",
 
     Run by its automation in the middle of the night it asks what is
     waiting, is told nothing, and stops. Run after somebody pressed
-    the button, it is told one address, because the server hands out
-    one at a time: tapping Add ends this run, so anything after the
-    offer is something that will not happen. The file is fetched and
-    shown, the person taps Add, the app takes the screen, and this
-    stops there.
+    the button, it is told one shortcut — its name, a tab, and the
+    address of its file — because the server hands out one at a time:
+    tapping Add ends this run, so anything after the offer is
+    something that will not happen.
 
-    An address and nothing else on the line. There used to be a name
-    and a tab as well; nothing here needed the name — that comes from
-    `finish_previous` now — and asking for the second half of a line
-    is what broke every run with nothing waiting:
+    The whole of what happens before the offer is this: the copy
+    already there steps aside, under its own name with a mark on the
+    end. That is what keeps the library from filling up with "... 2",
+    "... 3", "... 4": the real name is free, so what arrives is
+    called what it should be called, and the next report recognises
+    it and takes it off the queue. Without that step the phone
+    reports the old copy for ever, the queue never goes down, and
+    nothing ever says it is finished.
 
-        The index you specified was outside of the possible range
-        (you asked for item 2, and the list has only 1).
+    Nothing is deleted here. The marked copy is swept up by the next
+    run — see `finish_previous` — which is also what puts the new one
+    in the folder the old one lived in, and what puts the name back
+    if the add was refused.
 
-    An empty answer is one empty line, and an empty line has no
-    second half. With the address alone there is no index to ask for:
-    an empty line is not one of this server's addresses, so the turn
-    does nothing and the run goes quietly on.
-
-    Nothing is renamed or deleted first. The old copy keeps its name
-    and its folder until the new one is really on the phone, and the
-    tidying — old one out, new one into its folder and under its
-    name — is the first thing the next run does. See
-    `finish_previous`.
+    The address is checked before the line is taken apart. An empty
+    answer is one empty line, and a line that is not one of this
+    server's addresses is a line this does nothing with — which is
+    also how a run with nothing waiting ends quietly rather than with
+    "the index you specified was outside of the possible range".
     """
     fetched = str(uuid.uuid4())
     lines = str(uuid.uuid4())
     loop = str(uuid.uuid4())
+    parts = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    linked = str(uuid.uuid4())
     got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
+    name_of = action_output(named, "Item from List")
     return [
         # No question is asked of what the shortcut was handed. Two
         # comparisons were tried there and the Shortcuts app refused
@@ -2036,16 +2133,23 @@ def catchup(language: str = "", pending: str = "",
         _fetch(text(pending), fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
         for_each(loop, action_output(lines, "Split Text")),
-        # An address that did not come from this server is an address
-        # this does not follow — which is also what makes an empty
-        # line harmless.
+        # A line that does not carry one of this server's addresses is
+        # a line this does not follow — and that is the whole of the
+        # check, made before anything is taken apart.
         *([when_contains(sound, variable(ITEM), text(files))]
           if files else []),
+        _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
+        _item(action_output(parts, "Split Text"), 1, named),
+        _item(action_output(parts, "Split Text"), 2, linked),
+
+        # The old one steps aside so that the new one can have its
+        # name.
+        *_over(name_of, [_rename(variable(ITEM), _marked(name_of))]),
 
         # The file, and then the card that offers to add it. This is
         # the last thing that happens: the moment somebody taps Add,
         # the Shortcuts app comes to the front and this run is over.
-        _fetch(_just(variable(ITEM)), got),
+        _fetch(_just(action_output(linked, "Item from List")), got),
         _hand_over(action_output(got, "Contents of URL")),
 
         *([closes("is.workflow.actions.conditional", sound)] if files

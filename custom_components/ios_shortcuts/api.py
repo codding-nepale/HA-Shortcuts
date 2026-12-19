@@ -683,8 +683,9 @@ class PendingView(HomeAssistantView):
 
     Read by the shortcut on the phone when it is handed this address,
     which is the whole of how a button here becomes work there. One
-    line: a link to one shortcut's file, and never more than one,
-    because adding a shortcut ends the run that was offering it.
+    line: one shortcut's name, a tab, and a link to its file — and
+    never more than one line, because adding a shortcut ends the run
+    that was offering it.
 
     The links are minted here and live fifteen minutes, so the page is
     an answer to a question asked a moment ago rather than a key left
@@ -743,13 +744,16 @@ class PendingView(HomeAssistantView):
                 return web.Response(
                     status=500,
                     text="Home Assistant would not sign the links.")
-            # The address alone. The name used to ride beside it and
-            # nothing there read it; what it did do was make a line
-            # with two halves, and a run with nothing waiting would
-            # ask for the second half of an empty one and stop with
-            # "the index you specified was outside of the possible
-            # range".
-            lines.append(f"{base}{link}")
+            # The name, a tab, the address. The name is read again
+            # now: the phone has to find the copy already there and
+            # step it aside, so that what arrives is called what it
+            # should be called rather than that name and a two.
+            #
+            # A tab or a newline in a name would make two halves out
+            # of one, or two lines. Neither survives the filename
+            # rules, but the line is written here, not there.
+            clean = one.name.replace("\t", " ").replace("\n", " ")
+            lines.append(f"{clean}\t{base}{link}")
 
         return web.Response(
             text="\n".join(lines),
