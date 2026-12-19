@@ -400,19 +400,6 @@ def app_intent(identifier: str,
     }
 
 
-def dictionary(pairs: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """A Shortcuts dictionary, the way the app serialises one."""
-    return {
-        "Value": {
-            "WFDictionaryFieldValueItems": [
-                {"WFItemType": 0, "WFKey": text(key), "WFValue": value}
-                for key, value in pairs.items()
-            ]
-        },
-        "WFSerializationType": "WFDictionaryFieldValue",
-    }
-
-
 def variable(name: str, as_text: bool = False) -> dict[str, Any]:
     """A named variable, handed whole to an action.
 
@@ -966,6 +953,14 @@ class Shortcut:
                         f"{mine}::{step.action}",
                         step.label or step.action, step.action),
                     "payload": self._payload_value(step.payload, ids),
+                    # Without this the companion app stops and asks
+                    # whether the action may be performed — every
+                    # run, every shortcut, for an answer nobody ever
+                    # gives differently. The shape above has always
+                    # carried it; this one was written without it,
+                    # which is why a shortcut built here asked and
+                    # one taken off the phone did not.
+                    "ShowWhenRun": False,
                 }
             if step.origin:
                 parameters["UUID"] = step.origin
@@ -1685,23 +1680,9 @@ RENAME_SHORTCUT = "RenameShortcutAction"
 FOLDER_OF = "Folder"
 HAS_ANY_VALUE = 100
 
-# What the collected shortcuts are held in while the loop runs. It is
-# a variable name, so it is what somebody reading the shortcut on the
-# phone will see.
-DOOMED = "Shortcuts to replace"
-# And what it collects itself under, on the way out. A second name,
-# because the first list is already spent by then and appending to it
-# would hand the last deletion both.
-ITSELF = "This shortcut"
 # And where the one being replaced was kept, carried across the
 # import so that the new copy lands in the same folder.
 FOLDER_HELD = "Folder it was in"
-# What the old copy is called while its replacement is on its
-# way in. Renaming it rather than deleting it is what lets the
-# new one land under the real name instead of "... 2", and
-# what leaves something to go back to if the add is refused.
-STEPPED_ASIDE = " \u27f2"
-
 # Something no shortcut name contains, wrapped around each name so
 # that "Allume La Clim" cannot match "Allume La Clim 2".
 FENCE = "\u2022|\u2022"
@@ -1725,20 +1706,10 @@ def apple_intent(identifier: str,
     }
 
 
-# What a shortcut was handed when it was launched. A notification can
-# carry one through `shortcuts://run-shortcut?name=...&input=...`,
-# which is how this end asks a phone to do something it was not
-# already carrying instructions for.
-SHORTCUT_INPUT = {"Value": {"Type": "ExtensionInput"},
-                  "WFSerializationType": "WFTextTokenAttachment"}
-
 # How the list of work arrives: one shortcut per line, its name and
 # its link either side of a tab. Both are chosen for being characters
 # no shortcut name contains.
 LINE_BREAK = "New Lines"
-COLUMN = "\t"
-
-
 def _fenced(attached: dict[str, Any], suffix: str = "") -> dict[str, Any]:
     """A name read from somewhere, fenced for comparison."""
     return {
@@ -1793,80 +1764,6 @@ def _split(source: dict[str, Any], identifier: str,
     }
 
 
-def _item(source: dict[str, Any], index: int,
-          identifier: str) -> dict[str, Any]:
-    """One item out of a list, counted from one as the app counts."""
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.getitemfromlist",
-        "WFWorkflowActionParameters": {
-            "UUID": identifier,
-            "WFInput": source,
-            "WFItemSpecifier": "Item At Index",
-            "WFItemIndex": index,
-        },
-    }
-
-
-def _sweep(names: list[str], bucket: str) -> list[dict[str, Any]]:
-    """Gather every shortcut with one of these names, then delete them.
-
-    Kept for deleting a batch in one go. The catching-up shortcut no
-    longer works this way: it takes each one as its turn comes, so
-    that an old copy leaves and its replacement arrives together,
-    rather than every shortcut on the phone being missing at once
-    while somebody taps through thirteen import sheets.
-    """
-    listed = str(uuid.uuid4())
-    wanted = str(uuid.uuid4())
-    named = str(uuid.uuid4())
-    loop = str(uuid.uuid4())
-    branch = str(uuid.uuid4())
-    # Every name, fenced, in one piece of text: the branch then asks
-    # whether that text contains the name in hand, which is one
-    # comparison however many names there are.
-    roll = FENCE + FENCE.join(names) + FENCE
-    return [
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-            "WFWorkflowActionParameters": {
-                "WFTextActionText": text(roll),
-                "UUID": wanted,
-            },
-        },
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": listed},
-        },
-        for_each(loop, action_output(listed, "Shortcuts")),
-        _named(variable(ITEM), named),
-        when_contains(
-            branch, action_output(wanted, "Text"),
-            token_text([FENCE, (named, "Name"), FENCE])),
-        add_to(bucket, variable(ITEM)),
-        closes("is.workflow.actions.conditional", branch),
-        closes("is.workflow.actions.repeat.each", loop),
-        apple_intent(DELETE_SHORTCUT, {"entities": variable(bucket)}),
-    ]
-
-
-def _opens(url: str) -> dict[str, Any]:
-    """Open an address.
-
-    For a signed `.shortcut` link that is an install: the Shortcuts
-    app takes the file, shows what is in it, and asks. Opening the
-    link is the only way in — iOS answers `shortcuts://import-shortcut`
-    with "the shortcut URL provided was invalid" for anything it did
-    not host itself, however well signed the file behind it is.
-    """
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
-        "WFWorkflowActionParameters": {
-            "UUID": str(uuid.uuid4()),
-            "WFInput": text(url),
-        },
-    }
-
-
 def _just(attached: dict[str, Any]) -> dict[str, Any]:
     """A piece of text that is nothing but one variable."""
     return {
@@ -1903,20 +1800,6 @@ def _hand_over(file: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _wait() -> dict[str, Any]:
-    """Stop until whoever is holding the phone comes back.
-
-    Opening a link hands the phone to the Shortcuts app's import
-    sheet. Without this the next line runs straight away and the
-    sheets pile up on one another; with it, each shortcut is offered,
-    waited for, and only then is the next one fetched.
-    """
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.waittoreturn",
-        "WFWorkflowActionParameters": {"UUID": str(uuid.uuid4())},
-    }
-
-
 def _property(name: str, of: str = ITEM) -> dict[str, Any]:
     """One property of a variable, the way the editor reads one.
 
@@ -1939,22 +1822,6 @@ def _property(name: str, of: str = ITEM) -> dict[str, Any]:
     }
 
 
-def when_begins(group: str, probe: dict[str, Any],
-                needle: Any) -> dict[str, Any]:
-    """Open a branch taken only when `probe` starts with `needle`."""
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
-        "WFWorkflowActionParameters": {
-            "GroupingIdentifier": group,
-            "WFControlFlowMode": 0,
-            "WFCondition": BEGINS_WITH,
-            "WFConditionalActionString": needle,
-            "WFInput": {"Type": "Variable", "Variable": probe},
-            "UUID": str(uuid.uuid4()),
-        },
-    }
-
-
 def _when_any(group: str, probe: dict[str, Any]) -> dict[str, Any]:
     """Open a branch taken only when that variable holds something.
 
@@ -1973,24 +1840,6 @@ def _when_any(group: str, probe: dict[str, Any]) -> dict[str, Any]:
         },
     }
 
-
-def _named_text(name: str, identifier: str) -> dict[str, Any]:
-    """The name to look for, fenced so that a longer one cannot match."""
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-        "WFWorkflowActionParameters": {
-            "WFTextActionText": text(FENCE + name + FENCE),
-            "UUID": identifier,
-        },
-    }
-
-
-# How long to give somebody to tap "Add Shortcut", and how often to
-# look. Thirty seconds of looking, a second and a half apart: long
-# enough to read what is being added, short enough that refusing one
-# does not feel like the shortcut has hung.
-WAITING_TURNS = 20
-WAITING_PAUSE = 1.5
 
 # What the waiting is told to look for, and what it says when it has.
 ARRIVED = "It arrived"
@@ -2027,68 +1876,6 @@ def when_is(group: str, probe: dict[str, Any],
             "WFInput": {"Type": "Variable", "Variable": probe},
             "UUID": str(uuid.uuid4()),
         },
-    }
-
-
-def _repeat(group: str, times: int) -> dict[str, Any]:
-    """Open a loop that runs a fixed number of times."""
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.repeat.count",
-        "WFWorkflowActionParameters": {
-            "GroupingIdentifier": group,
-            "WFControlFlowMode": 0,
-            "WFRepeatCount": times,
-            "UUID": str(uuid.uuid4()),
-        },
-    }
-
-
-def _pause(seconds: float) -> dict[str, Any]:
-    """Wait, in seconds."""
-    return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.delay",
-        "WFWorkflowActionParameters": {
-            "WFDelayTime": seconds,
-            "UUID": str(uuid.uuid4()),
-        },
-    }
-
-
-def _until_it_lands(name: Any) -> list[dict[str, Any]]:
-    """Hold here until that shortcut appears, or until it is plainly
-    not going to.
-
-    The Shortcuts app does not block while it asks whether to add a
-    shortcut, and the action meant for this — wait until you come
-    back — waits for a return from an app nobody left. So the waiting
-    is done by looking: is it there yet? Thirty times a minute's
-    patience, and then on with the next one, because an add that was
-    refused is a thing to carry on past rather than hang on.
-    """
-    turning = str(uuid.uuid4())
-    still = str(uuid.uuid4())
-    again = str(uuid.uuid4())
-    return [
-        *_note_down(ARRIVED, NO),
-        _repeat(turning, WAITING_TURNS),
-        when_is(still, variable(ARRIVED), NO),
-        *_over(name, _note_down(ARRIVED, YES)),
-        when_is(again, variable(ARRIVED), NO),
-        _pause(WAITING_PAUSE),
-        closes("is.workflow.actions.conditional", again),
-        closes("is.workflow.actions.conditional", still),
-        closes("is.workflow.actions.repeat.count", turning),
-    ]
-
-
-def _fenced_name(attached: dict[str, Any]) -> dict[str, Any]:
-    """That name with the mark that says "about to be replaced"."""
-    return {
-        "Value": {
-            "string": "\ufffc" + STEPPED_ASIDE,
-            "attachmentsByRange": {"{0, 1}": attached["Value"]},
-        },
-        "WFSerializationType": "WFTextTokenString",
     }
 
 
@@ -2129,139 +1916,6 @@ def _over(name: Any, doing: list[dict[str, Any]],
         closes("is.workflow.actions.conditional", branch),
         closes("is.workflow.actions.repeat.each", loop),
     ]
-
-
-def _drop(name: Any, among: dict[str, Any] | None = None,
-          remember: str = "") -> list[dict[str, Any]]:
-    """Delete the one shortcut of that name.
-
-    `among` is a list already in hand; without one it reads the
-    library itself, which is what the update does. Reading it again
-    each time is safe here and one fewer thing to go wrong: what is
-    looked for on each turn is a name whose old copy is still there
-    and whose new copy has not arrived.
-
-    `remember` names a variable to put its folder in first. Read
-    before the deletion, for the obvious reason.
-    """
-    wanted = str(uuid.uuid4())
-    named = str(uuid.uuid4())
-    listed = str(uuid.uuid4())
-    loop = str(uuid.uuid4())
-    branch = str(uuid.uuid4())
-    inside: list[dict[str, Any]] = []
-    if remember:
-        inside.append(keep(remember, _property(FOLDER_OF)))
-    inside.append(apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}))
-    reading: list[dict[str, Any]] = []
-    if among is None:
-        reading = [{
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": listed},
-        }]
-        among = action_output(listed, "Shortcuts")
-    return [
-        _wanted(name, wanted),
-        *reading,
-        for_each(loop, among),
-        _named(variable(ITEM), named),
-        when_contains(
-            branch, action_output(wanted, "Text"),
-            token_text([FENCE, (named, "Name"), FENCE])),
-        *inside,
-        closes("is.workflow.actions.conditional", branch),
-        closes("is.workflow.actions.repeat.each", loop),
-    ]
-
-
-def _refile(name: Any, folder: str) -> list[dict[str, Any]]:
-    """Put the shortcut that just arrived back where the old one was.
-
-    The list is read again here, and has to be: what is being looked
-    for did not exist a moment ago. The one it finds is the new copy —
-    the old one of that name was deleted before the import.
-    """
-    listed = str(uuid.uuid4())
-    wanted = str(uuid.uuid4())
-    named = str(uuid.uuid4())
-    loop = str(uuid.uuid4())
-    branch = str(uuid.uuid4())
-    held = str(uuid.uuid4())
-    return [
-        _wanted(name, wanted),
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": listed},
-        },
-        for_each(loop, action_output(listed, "Shortcuts")),
-        _named(variable(ITEM), named),
-        when_contains(
-            branch, action_output(wanted, "Text"),
-            token_text([FENCE, (named, "Name"), FENCE])),
-        _when_any(held, variable(folder)),
-        apple_intent(MOVE_SHORTCUT, {
-            "folder": variable(folder),
-            "shortcuts": variable(ITEM),
-        }),
-        closes("is.workflow.actions.conditional", held),
-        closes("is.workflow.actions.conditional", branch),
-        closes("is.workflow.actions.repeat.each", loop),
-    ]
-
-
-def replacer(names: list[str], links: list[str], myself: str,
-             language: str = "") -> list[dict[str, Any]]:
-    """One shortcut that brings a phone up to date and then leaves.
-
-    iOS never replaces a shortcut on import. Installing one that is
-    already there leaves two, the second called "... 2", and which of
-    them Siri answers to is anybody's guess. So the old copy goes
-    first — and nothing outside the Shortcuts app may delete a
-    shortcut, which leaves exactly one way: a shortcut that does it.
-
-    One at a time, each in its turn: delete this one, offer its
-    replacement, wait for the person to add it, move on. A shortcut is
-    therefore missing for as long as it takes to tap Add, rather than
-    all thirteen being gone at once while somebody works through a
-    stack of sheets.
-
-    The list of what is on the phone is taken once, at the start, and
-    never refreshed. That is not laziness: the copy added on the third
-    turn carries the same name as the one deleted on the third turn,
-    and a list read again on the fourth would hand it to the fourth
-    deletion. The shortcuts in hand are the ones that were there
-    before any of this began, which is exactly the set meant to go.
-
-    Last, it deletes itself. Its own name is kept out of every earlier
-    turn: deleting the thing that is running before it has done the
-    work is a way to do none of it.
-    """
-    listed = str(uuid.uuid4())
-    held = "All my shortcuts"
-    among = variable(held)
-    done: list[dict[str, Any]] = [
-        _note(replace_note(language), str(uuid.uuid4())),
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
-            "WFWorkflowActionParameters": {"UUID": listed},
-        },
-        keep(held, action_output(listed, "Shortcuts")),
-    ]
-    for name, link in zip(names, links):
-        done.extend(_drop(name, among, remember=FOLDER_HELD))
-        done.append(_opens(link))
-        done.append(_wait())
-        done.extend(_refile(name, FOLDER_HELD))
-    done.extend(_drop(myself, among))
-    return done
-
-
-# The word a notification hands over to say "and bring the phone up to
-# date while you are at it". A word rather than an address: the
-# address is written into the shortcut when it is built, so nobody
-# can hand it a different one, and a word fits in a notification with
-# room to spare.
-CATCHUP_WORD = "update"
 
 
 # What iOS calls a shortcut whose name is already taken. Measured,
@@ -2323,14 +1977,24 @@ def catchup(language: str = "", pending: str = "",
 
     Run by its automation in the middle of the night it asks what is
     waiting, is told nothing, and stops. Run after somebody pressed
-    the button, it is told: a line per shortcut, its name, a tab, and
-    a link to the file.
+    the button, it is told one address, because the server hands out
+    one at a time: tapping Add ends this run, so anything after the
+    offer is something that will not happen. The file is fetched and
+    shown, the person taps Add, the app takes the screen, and this
+    stops there.
 
-    What comes back is one line, because the server hands out one at
-    a time: tapping Add ends this run, so anything after the offer is
-    something that will not happen. The file is fetched and shown,
-    the person taps Add, the app takes the screen, and this stops
-    there.
+    An address and nothing else on the line. There used to be a name
+    and a tab as well; nothing here needed the name — that comes from
+    `finish_previous` now — and asking for the second half of a line
+    is what broke every run with nothing waiting:
+
+        The index you specified was outside of the possible range
+        (you asked for item 2, and the list has only 1).
+
+    An empty answer is one empty line, and an empty line has no
+    second half. With the address alone there is no index to ask for:
+    an empty line is not one of this server's addresses, so the turn
+    does nothing and the run goes quietly on.
 
     Nothing is renamed or deleted first. The old copy keeps its name
     and its folder until the new one is really on the phone, and the
@@ -2341,9 +2005,6 @@ def catchup(language: str = "", pending: str = "",
     fetched = str(uuid.uuid4())
     lines = str(uuid.uuid4())
     loop = str(uuid.uuid4())
-    parts = str(uuid.uuid4())
-    named = str(uuid.uuid4())
-    linked = str(uuid.uuid4())
     got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
     return [
@@ -2357,19 +2018,16 @@ def catchup(language: str = "", pending: str = "",
         _fetch(text(pending), fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
         for_each(loop, action_output(lines, "Split Text")),
-        _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
-        _item(action_output(parts, "Split Text"), 1, named),
-        _item(action_output(parts, "Split Text"), 2, linked),
-        # A link that did not come from this server is a link this
-        # does not follow, and a name beside it is a name this does
-        # not touch.
-        *([when_contains(sound, action_output(linked, "Item from List"),
-                         text(files))] if files else []),
+        # An address that did not come from this server is an address
+        # this does not follow — which is also what makes an empty
+        # line harmless.
+        *([when_contains(sound, variable(ITEM), text(files))]
+          if files else []),
 
         # The file, and then the card that offers to add it. This is
         # the last thing that happens: the moment somebody taps Add,
         # the Shortcuts app comes to the front and this run is over.
-        _fetch(_just(action_output(linked, "Item from List")), got),
+        _fetch(_just(variable(ITEM)), got),
         _hand_over(action_output(got, "Contents of URL")),
 
         *([closes("is.workflow.actions.conditional", sound)] if files

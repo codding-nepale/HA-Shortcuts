@@ -43,12 +43,12 @@ from . import builder, page, profile, signing
 from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
     EVENT_INVENTORY, LINK_LIFETIME, PENDING_LINK_LIFETIME,
-    PROFILE_LINK_LIFETIME, REPLACE_NAME,
+    PROFILE_LINK_LIFETIME,
     REPORT_NAME, is_report_copy,
     URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
     URL_FINISH, URL_INVENTORY, URL_PENDING, URL_PROFILE,
     URL_REFRESH,
-    URL_REPLACE, URL_STATUS,
+    URL_STATUS,
 )
 from .identity import Identity
 from .store import (
@@ -682,7 +682,8 @@ class PendingView(HomeAssistantView):
 
     Read by the shortcut on the phone when it is handed this address,
     which is the whole of how a button here becomes work there. One
-    line per shortcut: its name, a tab, and a link to its file.
+    line: a link to one shortcut's file, and never more than one,
+    because adding a shortcut ends the run that was offering it.
 
     The links are minted here and live fifteen minutes, so the page is
     an answer to a question asked a moment ago rather than a key left
@@ -741,11 +742,13 @@ class PendingView(HomeAssistantView):
                 return web.Response(
                     status=500,
                     text="Home Assistant would not sign the links.")
-            # A name with a tab or a newline in it would make two
-            # lines out of one. Neither survives the filename rules,
-            # but the list is written here, not there.
-            clean = one.name.replace("\t", " ").replace("\n", " ")
-            lines.append(f"{clean}\t{base}{link}")
+            # The address alone. The name used to ride beside it and
+            # nothing there read it; what it did do was make a line
+            # with two halves, and a run with nothing waiting would
+            # ask for the second half of an empty one and stop with
+            # "the index you specified was outside of the possible
+            # range".
+            lines.append(f"{base}{link}")
 
         return web.Response(
             text="\n".join(lines),
@@ -756,115 +759,6 @@ class PendingView(HomeAssistantView):
                 "Cache-Control": "no-store",
             },
         )
-
-
-class ReplaceView(HomeAssistantView):
-    """The shortcut that brings a phone up to date in one run.
-
-    Built for this moment and nothing else: it names the shortcuts
-    this end has changed since the phone was last given them, carries
-    one signed link for each, and deletes itself when it is done.
-
-    Every link inside it is minted here, against the token this
-    request arrived with, and dies with it. They are short-lived, so
-    this is a thing to run now rather than to keep.
-    """
-
-    url = URL_REPLACE
-    name = f"api:{DOMAIN}:replace"
-
-    async def get(self, request: web.Request) -> web.Response:
-        _require_admin(request)
-        hass: HomeAssistant = request.app[KEY_HASS]
-        store = _store(request)
-        if not store.certificate_installed:
-            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
-
-        waiting = waiting_for(store)
-        if not waiting:
-            return web.Response(
-                status=409,
-                text="Every shortcut here has already been handed over.")
-
-        links = []
-        for one in waiting:
-            try:
-                links.append(async_sign_path(
-                    hass, file_path(one.id, one.name),
-                    timedelta(seconds=LINK_LIFETIME),
-                    refresh_token_id=_refresh_token_id(request)))
-            except ValueError as error:
-                _LOGGER.error("Could not sign a shortcut link: %s", error)
-                return web.Response(
-                    status=500,
-                    text="Home Assistant would not sign the links.")
-
-        body = builder.plist_bytes(builder.shortcut_plist(
-            builder.replacer([one.name for one in waiting], links,
-                             REPLACE_NAME, _spoken(request, hass))))
-        try:
-            signed = await signing.sign(body, _identity(request))
-        except signing.SigningError as error:
-            _LOGGER.error("Could not sign the replacing shortcut: %s", error)
-            return web.Response(status=500, text=f"Signing failed: {error}")
-
-        return web.Response(
-            body=signed,
-            headers={
-                "Content-Type": "application/octet-stream",
-                "Content-Disposition": _disposition(REPLACE_NAME),
-                "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-                "Cache-Control": "no-store",
-            },
-        )
-
-
-def _mine(hass: HomeAssistant, request: web.Request,
-          device: str) -> tuple[str, str, str]:
-    """The address the shortcut reads, and the one it may open.
-
-    Baked into it when it is built: the list it may read, and the
-    files it may open. Anything else handed to that shortcut — by a
-    web page opening `shortcuts://run-shortcut` with an input of its
-    own, say — fails the first comparison and nothing happens.
-
-    An instance with no address of its own leaves both empty, and the
-    shortcut falls back to acting on anything it is handed, which is
-    what it did before this and is no worse than it was.
-    """
-    try:
-        base = get_url(hass).rstrip("/")
-    except NoURLAvailableError:
-        return ("", "", "")
-    try:
-        pending = async_sign_path(
-            hass, f"{URL_PENDING}?device={device}",
-            timedelta(seconds=PENDING_LINK_LIFETIME),
-            refresh_token_id=_refresh_token_id(request))
-        finish = async_sign_path(
-            hass, f"{URL_FINISH}?device={device}",
-            timedelta(seconds=PENDING_LINK_LIFETIME),
-            refresh_token_id=_refresh_token_id(request))
-    except ValueError as error:
-        _LOGGER.error("Could not sign the pending list: %s", error)
-        return ("", "", "")
-    return (f"{base}{pending}", f"{base}{URL_FILE}/", f"{base}{finish}")
-
-
-def _spoken(request: web.Request, hass: HomeAssistant) -> str:
-    """Which language to write the shortcut's instructions in.
-
-    The person downloading it reads Home Assistant in their own
-    language, which is not always the server's — a house set up in
-    English, read in French. The panel says which when it asks for
-    the link, and the signature covers that, so it cannot be a
-    stranger's choice. Without one, the server's.
-    """
-    asked = request.query.get("lang", "")
-    if LANGUAGE_PATTERN.match(asked):
-        return asked
-    return hass.config.language or ""
 
 
 class InventoryView(HomeAssistantView):
@@ -1292,6 +1186,6 @@ def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
                  InstallView(), PreviewView(), InventoryView(),
-                 ReplaceView(), PendingView(), FinishView(),
+                 PendingView(), FinishView(),
                  RefreshView()):
         hass.http.register_view(view)

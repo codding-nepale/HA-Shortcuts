@@ -24,9 +24,6 @@ URL_DEVICES = f"{URL_API}/devices"
 URL_INVENTORY = f"{URL_API}/inventory"
 # Asking a phone to run its reporting shortcut again.
 URL_REFRESH = f"{URL_API}/refresh"
-# The shortcut that brings a phone up to date: it deletes the old
-# copies, opens each new one's link in turn, and deletes itself.
-URL_REPLACE = f"{URL_API}/replace"
 # What the one shortcut on the phone reads when it is handed a
 # link: a line per shortcut waiting for it, name and address.
 URL_PENDING = f"{URL_API}/pending"
@@ -41,10 +38,6 @@ URL_FINISH = f"{URL_API}/finish"
 # and it is also how the phone is asked to run it again.
 REPORT_NAME = "Report my shortcuts"
 
-# And what the catching-up shortcut is called. It looks for its own
-# name on the way out, so this is the one string that has to agree
-# with the name the download is served under.
-REPLACE_NAME = "Update my shortcuts"
 
 
 def is_report_copy(name: str) -> bool:
