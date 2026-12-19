@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import unicodedata
 import re
 from binascii import Error as BinasciiError
 from dataclasses import asdict
@@ -584,9 +585,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Whatever the phone calls it, printable and on one line: this
         # name goes into the log, the store and the panel, and a
         # newline in a log line is somebody else's forged log line.
-        name = "".join(
+        # Composed, before anything is compared with it: see the note
+        # in the store's `_clean`. A name that differs only in how its
+        # accents are spelled is the same name.
+        name = unicodedata.normalize("NFC", "".join(
             c for c in titled.decode("utf-8", "replace") if c.isprintable()
-        ).strip()[:MAX_NAME] or "Shortcut from this phone"
+        ).strip())[:MAX_NAME] or "Shortcut from this phone"
 
         # The one shortcut this end built and sent is not a recipe to
         # keep. It is too long to be stored, so keeping it was never

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -814,7 +815,12 @@ def _clean(value: Any, limit: int) -> str:
     """
     text = "" if value is None else str(value)
     text = "".join(c for c in text if c.isprintable())
-    return text.strip()[:limit]
+    # Composed, always. A phone sent back "Monte Le Son Du Décodeur 2"
+    # with the accent written as a letter and a mark of its own, while
+    # the same name here had it as one character. The two look
+    # identical and compare unequal, so the copy was not recognised as
+    # a copy and was kept as a shortcut of its own.
+    return unicodedata.normalize("NFC", text.strip())[:limit]
 
 
 def _notes(value: Any) -> dict[str, str]:
