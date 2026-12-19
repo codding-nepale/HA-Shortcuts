@@ -66,6 +66,13 @@ CHECK_PATH = "/trust"
 # Shortcuts app — open, confirm, add — and five minutes was not enough.
 LINK_LIFETIME = 900
 
+# How long the address written inside the reporting shortcut
+# stays good. It is not a link somebody is about to click: it
+# sits on a phone and is read whenever an update is asked for,
+# so it is measured in weeks rather than minutes. When it does
+# expire, installing the shortcut again mints a new one.
+PENDING_LINK_LIFETIME = 30 * 24 * 3600
+
 # The profile link lives inside a page that was itself just opened, so
 # it only has to survive the few seconds until Safari follows it.
 PROFILE_LINK_LIFETIME = 300

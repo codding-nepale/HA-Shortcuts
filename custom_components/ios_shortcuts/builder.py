@@ -1960,6 +1960,14 @@ def replacer(names: list[str], links: list[str], myself: str,
     return done
 
 
+# The word a notification hands over to say "and bring the phone up to
+# date while you are at it". A word rather than an address: the
+# address is written into the shortcut when it is built, so nobody
+# can hand it a different one, and a word fits in a notification with
+# room to spare.
+CATCHUP_WORD = "update"
+
+
 def catchup(language: str = "", pending: str = "",
             files: str = "") -> list[dict[str, Any]]:
     """What the reporting shortcut does when it is handed a link.
@@ -1998,10 +2006,13 @@ def catchup(language: str = "", pending: str = "",
     # choosing. So the address has to start with this server's own,
     # and so does every link in the answer.
     return [
-        (when_begins(branch, SHORTCUT_INPUT, text(pending)) if pending
-         else _when_any(branch, SHORTCUT_INPUT)),
+        # Asked of what it was handed, not of an address it was given
+        # to fetch. A web page can open `shortcuts://run-shortcut`
+        # with an input of its choosing; the worst it can do here is
+        # start an update that reads this server's own list.
+        when_contains(branch, SHORTCUT_INPUT, text(CATCHUP_WORD)),
         _note(replace_note(language), str(uuid.uuid4())),
-        _fetch(SHORTCUT_INPUT, fetched),
+        _fetch(text(pending), fetched),
         _split(action_output(fetched, "Contents of URL"), lines),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
@@ -2015,8 +2026,8 @@ def catchup(language: str = "", pending: str = "",
         # And the same question of every line: a link that does not
         # come from this server is a link this does not open, and a
         # name beside it is a name this does not delete.
-        *([when_begins(sound, action_output(linked, "Item from List"),
-                       text(files))] if files else []),
+        *([when_contains(sound, action_output(linked, "Item from List"),
+                         text(files))] if files else []),
         *_drop(name_of, variable(held), remember=FOLDER_HELD),
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",

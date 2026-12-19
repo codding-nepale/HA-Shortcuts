@@ -41,7 +41,8 @@ except ImportError:  # pragma: no cover - older Home Assistant
 from . import builder, page, profile, signing
 from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
-    EVENT_INVENTORY, LINK_LIFETIME, PROFILE_LINK_LIFETIME, REPLACE_NAME,
+    EVENT_INVENTORY, LINK_LIFETIME, PENDING_LINK_LIFETIME,
+    PROFILE_LINK_LIFETIME, REPLACE_NAME,
     REPORT_NAME, URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
     URL_INVENTORY, URL_PENDING, URL_PROFILE, URL_REFRESH,
     URL_REPLACE, URL_STATUS,
@@ -656,8 +657,9 @@ class ReplaceView(HomeAssistantView):
         )
 
 
-def _mine(hass: HomeAssistant) -> tuple[str, str]:
-    """The two addresses the shortcut on the phone may act on.
+def _mine(hass: HomeAssistant,
+          request: web.Request) -> tuple[str, str]:
+    """The address the shortcut reads, and the one it may open.
 
     Baked into it when it is built: the list it may read, and the
     files it may open. Anything else handed to that shortcut — by a
@@ -672,7 +674,14 @@ def _mine(hass: HomeAssistant) -> tuple[str, str]:
         base = get_url(hass).rstrip("/")
     except NoURLAvailableError:
         return ("", "")
-    return (f"{base}{URL_PENDING}", f"{base}{URL_FILE}/")
+    try:
+        pending = async_sign_path(
+            hass, URL_PENDING, timedelta(seconds=PENDING_LINK_LIFETIME),
+            refresh_token_id=_refresh_token_id(request))
+    except ValueError as error:
+        _LOGGER.error("Could not sign the pending list: %s", error)
+        return ("", "")
+    return (f"{base}{pending}", f"{base}{URL_FILE}/")
 
 
 def _spoken(request: web.Request, hass: HomeAssistant) -> str:
@@ -722,7 +731,8 @@ class InventoryView(HomeAssistantView):
             # also brings everything else up to date, and handed
             # nothing — which is what its nightly automation hands
             # it — it just reports.
-            + builder.catchup(_spoken(request, hass), *_mine(hass)),
+            + builder.catchup(_spoken(request, hass),
+                              *_mine(hass, request)),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
@@ -890,17 +900,18 @@ OFFER = {
 }
 
 
-async def offer(hass: HomeAssistant, device_id: str, link: str) -> None:
-    """Ask one phone to run its shortcut, and hand it the work.
+async def offer(hass: HomeAssistant, device_id: str) -> None:
+    """Ask one phone to run its shortcut, and to catch up while it does.
 
     The phone already carries the one shortcut this integration
-    installs. The notification does not install anything: its tap runs
-    that shortcut and passes it this address, behind which is the list
-    of what has changed here. The shortcut does the rest.
+    installs, and that shortcut already knows where to ask what has
+    changed — the address was written into it when it was built. All
+    this sends is the word that tells it to ask.
 
-    The address is minted by the caller and lives fifteen minutes, so
-    a notification left unread until morning is one that does nothing
-    rather than a door left open all night.
+    Which is also why the word is safe to send: anybody who can make
+    that shortcut run can at most make it read this server's own list
+    of what is waiting, which is a thing its owner was going to be
+    offered anyway.
     """
     service = _notifier(hass, device_id)
     if service is None:
@@ -923,7 +934,7 @@ async def offer(hass: HomeAssistant, device_id: str, link: str) -> None:
             # the shortcut, because a push notification carries about
             # four kilobytes and thirteen signed links are more.
             "url": (f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}"
-                    f"&input={quote(link, safe='')}"),
+                    f"&input={quote(builder.CATCHUP_WORD)}"),
             # Louder than the reporting nudge: this one answers a
             # button somebody just pressed, and it expires.
             "push": {"interruption-level": "active"},

@@ -388,12 +388,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
         asked = str(call.data.get("language", ""))
         spoken = f"?lang={asked}" if LANGUAGE_PATTERN.match(asked) else ""
-        # The address the shortcut on the phone will read: one line
-        # per shortcut waiting for it. Short enough to travel in a
-        # notification, which the list itself would not be.
-        link = await _signed(URL_PENDING, call)
         try:
-            await api.offer(hass, device, link)
+            await api.offer(hass, device)
         except api.Unreachable as missing:
             raise ServiceValidationError(str(missing)) from missing
 
