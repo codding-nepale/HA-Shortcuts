@@ -3,6 +3,40 @@
 // across languages at a glance.
 
 export const STRINGS = {
+  "behind_send": {
+    "en": "Send it to the phone",
+    "fr": "L'envoyer au téléphone",
+    "de": "An das Telefon senden",
+    "es": "Enviarlo al teléfono",
+    "it": "Inviarlo al telefono",
+    "nl": "Naar de telefoon sturen",
+    "pt": "Enviá-lo para o telemóvel",
+    "pl": "Wyślij do telefonu",
+    "cs": "Poslat do telefonu",
+    "sk": "Poslať do telefónu",
+    "da": "Send det til telefonen",
+    "nb": "Send det til telefonen",
+    "sv": "Skicka det till telefonen",
+    "ru": "Отправить на телефон",
+    "zh-Hans": "发送到手机"
+  },
+  "behind_sent": {
+    "en": "Sent. The phone has a notification; tapping it starts the update.",
+    "fr": "Envoyé. Le téléphone a une notification : la toucher lance la mise à jour.",
+    "de": "Gesendet. Auf dem Telefon liegt eine Mitteilung; ein Tipp darauf startet die Aktualisierung.",
+    "es": "Enviado. El teléfono tiene una notificación; tocarla inicia la actualización.",
+    "it": "Inviato. Il telefono ha una notifica: toccarla avvia l'aggiornamento.",
+    "nl": "Verzonden. Op de telefoon staat een melding; erop tikken start de update.",
+    "pt": "Enviado. O telemóvel tem uma notificação; tocar nela inicia a atualização.",
+    "pl": "Wysłano. Na telefonie jest powiadomienie; dotknięcie go rozpoczyna aktualizację.",
+    "cs": "Odesláno. V telefonu je oznámení; klepnutím na něj se spustí aktualizace.",
+    "sk": "Odoslané. V telefóne je oznámenie; klepnutím naň sa spustí aktualizácia.",
+    "da": "Sendt. Telefonen har en notifikation; et tryk på den starter opdateringen.",
+    "nb": "Sendt. Telefonen har et varsel; et trykk på det starter oppdateringen.",
+    "sv": "Skickat. Telefonen har en avisering; ett tryck på den startar uppdateringen.",
+    "ru": "Отправлено. На телефоне уведомление: нажатие на него запускает обновление.",
+    "zh-Hans": "已发送。手机上有一条通知，点按即可开始更新。"
+  },
   "behind_replace": {
     "en": "Replace them on the phone",
     "fr": "Les remplacer sur le téléphone",

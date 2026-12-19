@@ -3083,6 +3083,34 @@ class IosShortcutsPanel extends HTMLElement {
           className: "muted", text: words.behind_replace_hint,
         }));
       }
+      // And the same thing from across the house: a notification on
+      // the phone whose tap opens that shortcut. No phone in hand
+      // needed, which is the only way this works from a desk.
+      if (this._phoneId) {
+        card.append(this._node("button", {
+          className: ON_APPLE_MOBILE ? "quiet" : "",
+          text: words.behind_send,
+          onClick: async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+              await this._hass.callService("ios_shortcuts", "send_update", {
+                device: this._phoneId,
+                language: this._hass?.language || "",
+              });
+              holder.replaceChildren(this._node("p", {
+                className: "muted", text: words.behind_sent,
+              }));
+            } catch (error) {
+              holder.replaceChildren(this._node("p", {
+                className: "error", text: this._message(error),
+              }));
+            } finally {
+              button.disabled = false;
+            }
+          },
+        }));
+      }
       card.append(this._node("button", {
         className: ON_APPLE_MOBILE ? "quiet" : "",
         text: `${words.behind_all} (${waiting.length})`,

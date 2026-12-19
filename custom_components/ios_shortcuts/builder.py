@@ -24,6 +24,7 @@ import base64
 import plistlib
 import re
 import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -997,10 +998,48 @@ def _next_slot(source: str, ids: dict[str, str]) -> tuple[str, str, str] | None:
         position = opening + 1
 
 
+# When the reporting shortcut should run by itself. Deep enough into
+# the night that nobody is holding the phone, and not on the hour,
+# where everything else in the world is already scheduled.
+REPORT_HOUR = 3
+REPORT_MINUTE = 17
+
+
+def nightly_trigger(hour: int = REPORT_HOUR,
+                    minute: int = REPORT_MINUTE) -> list[dict[str, Any]]:
+    """An automation that runs this shortcut at a time each day.
+
+    Carried inside the file as `WFWorkflowTriggers`, which iOS 27
+    reads on import. Before it, an automation was the one thing that
+    could not be installed: Apple let a shortcut be shared and an
+    automation never, so this integration wrote the steps out in a
+    comment and asked people to tap them in.
+
+    The shape is what real exports carry — a trigger identifier, the
+    time, and an identifier of its own. The recurrence is deliberately
+    not in there: exports leave it out, the phone's own default is
+    every day, and inventing a key for it would be inventing.
+
+    Only the time of day is ours to say. The date it is written
+    against is never read, which is why it is a fixed one rather than
+    today's: a file built twice should come out the same.
+    """
+    return [{
+        "WFTriggerIdentifier": "WFTimeOfDayTrigger",
+        "WFTriggerSerializedParameters": {
+            "WFTime": datetime(2026, 1, 1, hour, minute,
+                               tzinfo=timezone.utc),
+        },
+        "WFTriggerUUID": str(uuid.uuid4()).upper(),
+    }]
+
+
 def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
-                   colour: int = 4274264319) -> dict[str, Any]:
+                   colour: int = 4274264319,
+                   triggers: list[dict[str, Any]] | None = None,
+                   ) -> dict[str, Any]:
     """The envelope every shortcut shares."""
-    return {
+    made: dict[str, Any] = {
         "WFWorkflowClientVersion": CLIENT_VERSION,
         "WFWorkflowClientRelease": CLIENT_RELEASE,
         "WFWorkflowMinimumClientVersion": MINIMUM_CLIENT_VERSION,
@@ -1014,6 +1053,12 @@ def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
         "WFWorkflowInputContentItemClasses": INPUT_CLASSES,
         "WFWorkflowActions": actions,
     }
+    if triggers:
+        # A phone older than iOS 27 has no idea what this key is and
+        # ignores it, which is why it can go to every phone rather
+        # than only to the ones known to be new enough.
+        made["WFWorkflowTriggers"] = triggers
+    return made
 
 
 # The other intent this integration uses: firing an event, whose two

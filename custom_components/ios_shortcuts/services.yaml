@@ -34,3 +34,16 @@ refresh:
       example: 4f2c9a1be730
       selector:
         text:
+
+send_update:
+  fields:
+    device:
+      required: true
+      example: 4f2c9a1be730
+      selector:
+        text:
+    language:
+      required: false
+      example: fr
+      selector:
+        text:

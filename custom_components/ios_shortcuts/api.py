@@ -619,7 +619,12 @@ class InventoryView(HomeAssistantView):
 
         body = builder.plist_bytes(builder.shortcut_plist(
             builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass), _spoken(request, hass))))
+                              server_name(hass), _spoken(request, hass)),
+            # The automation travels inside the file now. A phone on
+            # iOS 27 reads it and schedules itself; an older one
+            # ignores the key and still has the instructions written
+            # at the top of the shortcut.
+            triggers=builder.nightly_trigger()))
         try:
             signed = await signing.sign(body, _identity(request))
         except signing.SigningError as error:
@@ -739,6 +744,73 @@ async def nudge(hass: HomeAssistant, device_id: str) -> None:
             # exactly what is wanted here.
             "url": f"shortcuts://run-shortcut?name={quote(REPORT_NAME)}",
             "push": {"interruption-level": "passive"},
+        },
+    }, blocking=True)
+
+
+OFFER = {
+    "en": ("iOS Shortcuts", "Tap to update the shortcuts on this phone."),
+    "fr": ("Raccourcis iOS",
+           "Touchez pour mettre à jour les raccourcis de ce téléphone."),
+    "de": ("iOS-Kurzbefehle",
+           "Tippen, um die Kurzbefehle auf diesem Telefon zu aktualisieren."),
+    "es": ("Atajos de iOS",
+           "Toca para actualizar los atajos de este teléfono."),
+    "it": ("Comandi rapidi iOS",
+           "Tocca per aggiornare i comandi rapidi di questo telefono."),
+    "nl": ("iOS-opdrachten",
+           "Tik om de opdrachten op deze telefoon bij te werken."),
+    "pt": ("Atalhos do iOS",
+           "Toque para atualizar os atalhos deste telefone."),
+    "pl": ("Skróty iOS",
+           "Dotknij, aby zaktualizować skróty w tym telefonie."),
+    "cs": ("Zkratky iOS",
+           "Klepnutím aktualizujete zkratky v tomto telefonu."),
+    "sk": ("Skratky iOS",
+           "Klepnutím aktualizujete skratky v tomto telefóne."),
+    "da": ("iOS-genveje",
+           "Tryk for at opdatere genvejene på denne telefon."),
+    "nb": ("iOS-snarveier",
+           "Trykk for å oppdatere snarveiene på denne telefonen."),
+    "sv": ("iOS-genvägar",
+           "Tryck för att uppdatera genvägarna i den här telefonen."),
+    "ru": ("Команды iOS",
+           "Нажмите, чтобы обновить команды на этом телефоне."),
+    "zh-Hans": ("iOS 快捷指令", "点按以更新这台手机上的快捷指令。"),
+}
+
+
+async def offer(hass: HomeAssistant, device_id: str, link: str) -> None:
+    """Put the catching-up shortcut on one phone, by notification.
+
+    The panel's own button wants the phone in your hand; this one does
+    not. Home Assistant puts a notification there whose tap opens the
+    link — the shortcut that deletes the old copies, offers the new
+    ones, and files them back where they were.
+
+    The link is minted by the caller and lives fifteen minutes, so a
+    notification left unread until morning is one that does nothing
+    rather than a door left open all night.
+    """
+    service = _notifier(hass, device_id)
+    if service is None:
+        raise Unreachable(
+            "Home Assistant has no way to notify that phone. Sign in to "
+            "the companion app on it and allow notifications.")
+
+    spoken = hass.config.language or "en"
+    title, message = (
+        OFFER.get(spoken)
+        or OFFER.get(spoken.split("-")[0])
+        or OFFER["en"])
+    await hass.services.async_call("notify", service, {
+        "title": title,
+        "message": message,
+        "data": {
+            "url": link,
+            # Louder than the reporting nudge: this one answers a
+            # button somebody just pressed, and it expires.
+            "push": {"interruption-level": "active"},
         },
     }, blocking=True)
 

@@ -65,6 +65,12 @@ CERTIFICATE_LINK_SCHEMA = validation.Schema({
 
 SERVICE_INVENTORY_LINK = "inventory_link"
 SERVICE_REPLACE_LINK = "replace_link"
+SERVICE_SEND_UPDATE = "send_update"
+SEND_UPDATE_SCHEMA = validation.Schema({
+    # Which phone to put it on.
+    validation.Required("device"): str,
+    validation.Optional("language"): str,
+})
 REPLACE_LINK_SCHEMA = validation.Schema({
     # Which language to write the note inside it in.
     validation.Optional("language"): str,
@@ -344,6 +350,41 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             "valid_seconds": LINK_LIFETIME,
         }
 
+    async def send_update(call: ServiceCall) -> None:
+        """Put the catching-up shortcut on a phone, from here.
+
+        The panel's own button hands it over to whoever is holding the
+        phone. This one does it from across the house: a notification
+        whose tap opens the same short-lived link. Useful from an
+        automation, and useful from a desk.
+        """
+        if DOMAIN not in hass.data:
+            raise ServiceValidationError(
+                "The iOS Shortcuts integration is not loaded.")
+        if not await _administrator(hass, call.context.user_id):
+            raise ServiceValidationError(
+                "Only an administrator can put a shortcut on a phone.")
+
+        store: ShortcutStore = hass.data[DOMAIN]["store"]
+        if not any(one.awaiting_phone for one in store.all()):
+            raise ServiceValidationError(
+                "Every shortcut here has already been handed over.")
+
+        device = call.data.get("device", "")
+        if not DEVICE_PATTERN.match(device):
+            raise ServiceValidationError(f"'{device}' is not a device id.")
+        if device not in {one["id"] for one in api.phones(hass)}:
+            raise ServiceValidationError(
+                f"'{device}' is not a phone this knows.")
+
+        asked = str(call.data.get("language", ""))
+        spoken = f"?lang={asked}" if LANGUAGE_PATTERN.match(asked) else ""
+        link = await _signed(f"{URL_REPLACE}{spoken}", call)
+        try:
+            await api.offer(hass, device, link)
+        except api.Unreachable as missing:
+            raise ServiceValidationError(str(missing)) from missing
+
     async def refresh(call: ServiceCall) -> None:
         """Ask one phone to report what it carries, right now.
 
@@ -384,6 +425,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN, SERVICE_INVENTORY_LINK, inventory_link,
         schema=INVENTORY_LINK_SCHEMA,
         supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(
+        DOMAIN, SERVICE_SEND_UPDATE, send_update,
+        schema=SEND_UPDATE_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_REPLACE_LINK, replace_link,
         schema=REPLACE_LINK_SCHEMA,
