@@ -1038,9 +1038,17 @@ def nightly_trigger(hour: int = REPORT_HOUR,
     }]
 
 
+# What the one shortcut this integration installs is ever handed: an
+# address, as text. Declaring the other sixteen kinds of content made
+# its first card read "Receive App Store Apps and 16 more", which is a
+# promise about photos and contacts that nothing here keeps.
+TEXT_ONLY = ["WFStringContentItem"]
+
+
 def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
                    colour: int = 4274264319,
                    triggers: list[dict[str, Any]] | None = None,
+                   takes: list[str] | None = None,
                    ) -> dict[str, Any]:
     """The envelope every shortcut shares."""
     made: dict[str, Any] = {
@@ -1054,7 +1062,7 @@ def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
         },
         "WFWorkflowImportQuestions": [],
         "WFWorkflowTypes": ["NCWidget", "WatchKit"],
-        "WFWorkflowInputContentItemClasses": INPUT_CLASSES,
+        "WFWorkflowInputContentItemClasses": takes or INPUT_CLASSES,
         "WFWorkflowActions": actions,
     }
     if triggers:
