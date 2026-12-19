@@ -124,6 +124,14 @@ class Device:
     # was handed, and will not find one by a name worked out while it
     # runs.
     places: dict[str, str] = field(default_factory=dict)
+    # The folder a replaced shortcut should be put back into, as the
+    # Shortcuts app itself writes one: an identifier and a title. It
+    # cannot be made up here — iOS will not take a folder's name,
+    # only the thing itself — so it is learned, from any shortcut
+    # that comes back carrying a Move Shortcut action somebody filled
+    # in by hand. Once, on one shortcut, and every replacement after
+    # that goes to the right place without asking.
+    folder: dict[str, Any] = field(default_factory=dict)
 
     @property
     def trusted(self) -> bool:
@@ -135,6 +143,7 @@ class Device:
             id=str(raw.get("id", ""))[:32],
             name=_clean(raw.get("name"), MAX_NAME),
             queue_key=_hex(raw.get("queue_key")),
+            folder=_folder(raw.get("folder")),
             places={_clean(k, MAX_NAME): str(v)[:8]
                     for k, v in (raw.get("places") or {}).items()
                     if str(v)[:8].isdigit()},
@@ -825,6 +834,24 @@ class Definition:
                 )
 
 
+def _folder(value: Any) -> dict[str, Any]:
+    """A folder as the Shortcuts app writes one, or nothing.
+
+    Kept as it came — identifier, title, whatever else the app put
+    there — because what it means is Apple's business and writing it
+    back exactly is the whole point. Only the shape is checked, and
+    the size, since it arrives from a phone.
+    """
+    if not isinstance(value, dict):
+        return {}
+    named = value.get("identifier")
+    if not isinstance(named, str) or not 1 <= len(named) <= 128:
+        return {}
+    if len(json.dumps(value, default=str)) > MAX_TROUBLE:
+        return {}
+    return value
+
+
 def _hex(value: Any) -> str:
     """A secret as it was written, or nothing at all.
 
@@ -1043,6 +1070,18 @@ class ShortcutStore:
             device.refused[title] = _clean(why, MAX_TROUBLE)
         else:
             device.refused.pop(title, None)
+        await self._save()
+
+    async def note_folder(self, ident: str,
+                          folder: dict[str, Any]) -> None:
+        """Remember the folder somebody picked on that phone."""
+        kept = _folder(folder)
+        if not kept:
+            return
+        device = self._record(ident)
+        if device.folder == kept:
+            return
+        device.folder = kept
         await self._save()
 
     async def queue_key(self, ident: str, name: str = "") -> str:

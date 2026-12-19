@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import plistlib
 import unicodedata
 import re
 from binascii import Error as BinasciiError
@@ -231,6 +232,29 @@ def _same(here: Definition, there: Definition) -> bool:
             == [_asked(asdict(one)) for one in there.questions]):
         return True
     return _builds_the_same(here, there)
+
+
+def _folder_in(source: bytes) -> dict[str, Any]:
+    """The folder named by a Move Shortcut action, if the file has one.
+
+    Read straight out of the file rather than out of what the reader
+    made of it: this is Apple's own value, and the point is to write
+    it back exactly as it came.
+    """
+    try:
+        whole = plistlib.loads(source)
+    except Exception:                                    # noqa: BLE001
+        return {}
+    for action in (whole.get("WFWorkflowActions") or []):
+        if not isinstance(action, dict):
+            continue
+        if "MoveShortcutToFolderAction" not in str(
+                action.get("WFWorkflowActionIdentifier", "")):
+            continue
+        found = (action.get("WFWorkflowActionParameters") or {}).get("folder")
+        if isinstance(found, dict) and found.get("identifier"):
+            return dict(found)
+    return {}
 
 
 def _copy_of_one_here(name: str, held: list[Definition]) -> bool:
@@ -724,6 +748,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "The shortcut '%s' could not be read back: %s", name, error)
             await store.note_refusal(device, name, str(error))
             return
+
+        # Whatever folder somebody picked by hand, wherever they
+        # picked it. iOS will not take a folder's name when moving a
+        # shortcut — only the thing itself, which cannot be made up
+        # here — so it is taken from any shortcut that comes back
+        # carrying one. See `ShortcutStore.note_folder`.
+        picked = _folder_in(source)
+        if picked:
+            await store.note_folder(device, picked)
 
         held = store.all()
         if _copy_of_one_here(name, held):

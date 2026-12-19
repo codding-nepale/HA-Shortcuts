@@ -969,8 +969,10 @@ class InventoryView(HomeAssistantView):
             # The tidy comes after the report now, and must: it works
             # from places in the library, and the places it is given
             # are the ones the report it has just sent described.
-            + builder.finish_previous(finish, EVENT_TIDY, device_id,
-                                      server_name(hass))
+            + builder.finish_previous(
+                finish, EVENT_TIDY, device_id, server_name(hass),
+                folder=(store.device(device_id).folder
+                        if store.device(device_id) else None))
             +
             # Reporting comes next, and it has to, because of what
             # the Shortcuts app does at the other end: tapping Add

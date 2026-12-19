@@ -524,6 +524,29 @@ So a run installs one shortcut, and the design is built around that:
    tap on the notification and a tap on Add, until the notifications
    stop.
 
+### Putting them back in a folder
+
+A replacement lands where iOS puts any new import, which is not
+where the one it replaced lived. Moving it back needs the folder
+itself — iOS will not take a folder's name, and handed anything
+else the Shortcuts app stops and asks which folder is meant, once
+per shortcut.
+
+The folder can only be picked by a person, in the app. So pick it
+once, anywhere:
+
+1. open any shortcut on the phone — one of your own will do;
+2. add **Move Shortcut**, and choose the folder you want;
+3. save it. There is no need to run it.
+
+The next report carries that shortcut here like any other, and the
+folder is taken out of it and remembered for that phone. Every
+replacement after that goes into it without a question. Delete the
+action again afterwards if you like: what was learned is kept.
+
+Skip all of this and nothing breaks — replacements simply stay
+wherever they land.
+
 The button carries a **beta** label, and will until it has earned
 otherwise. Installing one shortcut at a time from its own row works
 without any of this machinery and is the thing to fall back on.

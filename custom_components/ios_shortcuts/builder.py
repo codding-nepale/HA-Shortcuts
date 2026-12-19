@@ -2165,7 +2165,9 @@ LIBRARY = "The shortcuts as they were"
 
 
 def finish_previous(finish: str = "", telling: str = "",
-                    device: str = "", called: str = "") -> list[dict[str, Any]]:
+                    device: str = "", called: str = "",
+                    folder: dict[str, Any] | None = None,
+                    ) -> list[dict[str, Any]]:
     """Finish the replacements an interrupted run left behind.
 
     Each line is three fields: where the numbered copy sits in the
@@ -2236,6 +2238,17 @@ def finish_previous(finish: str = "", telling: str = "",
         # is worse than landing where iOS puts a new import.
         apple_intent(DELETE_SHORTCUT, {"entities": goes}),
         _rename(took, _just(action_output(naming, "Item from List"))),
+
+        # And into the folder, when one is known. Written in as the
+        # thing itself, not as a variable holding one: handed a
+        # variable the app stops and asks which folder is meant,
+        # once per shortcut, and handed a name it does the same. The
+        # value here was picked by hand on the phone, in some
+        # shortcut, once, and came back in that shortcut's own file.
+        *([apple_intent(MOVE_SHORTCUT, {
+            "folder": dict(folder),
+            "shortcuts": took,
+        })] if folder else []),
 
         closes("is.workflow.actions.repeat.each", loop),
     ]
