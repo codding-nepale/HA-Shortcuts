@@ -525,11 +525,11 @@ class FileView(HomeAssistantView):
             _LOGGER.error("Could not sign %s: %s", definition.name, error)
             return web.Response(status=500, text=f"Signing failed: {error}")
 
-        # Written down only once the file exists and is about to go
-        # out. From here on a phone reporting an older copy of this
-        # recipe is reporting one it was offered, and its version is
-        # allowed to be the current one; until here, it never was.
-        await store.note_handed(ident)
+        # Nothing is written down here. Handing the file over is not
+        # the same as the phone having it: an update that fetched
+        # thirty files and installed one would have emptied the queue
+        # of twenty-nine shortcuts the phone never took. The phone
+        # says when it has them, by reporting them back.
 
         return web.Response(
             body=signed,

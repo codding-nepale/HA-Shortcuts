@@ -608,8 +608,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         if existing is not None:
             if _same(existing, definition):
-                # The phone is carrying exactly what is written here.
-                # Rewriting it would only move its modified date.
+                # The phone is carrying exactly what is written here,
+                # which is the only confirmation that exists that it
+                # took what it was given. Rewriting the recipe would
+                # only move its modified date; saying the two are in
+                # step is the point.
+                await store.note_in_step(existing.id)
                 await store.note_refusal(device, name, "")
                 return
             # Every shortcut comes past on every report, so a recipe
