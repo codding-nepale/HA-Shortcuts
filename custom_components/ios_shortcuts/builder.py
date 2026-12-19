@@ -1854,26 +1854,26 @@ def _just(attached: dict[str, Any]) -> dict[str, Any]:
 
 
 def _hand_over(file: dict[str, Any]) -> dict[str, Any]:
-    """Give a file straight to the Shortcuts app.
+    """Show the file, which for a shortcut is an offer to add it.
 
-    Opening the link instead sends the phone to whatever browser it
-    is set to, which then offers to download the thing — three taps
-    and a trip out of the app, for a file this already has. Handing
-    the file over keeps all of it inside Shortcuts; the app still
-    asks before adding it, and nothing can spare anybody that.
+    Three ways in have been tried on a phone. Opening the link sends
+    it to whatever browser it is set to, which offers to download a
+    file the shortcut already has. Handing the file to the Shortcuts
+    app works, but adding it then opens the new shortcut, and that
+    navigation ends whatever was running — one installed, the rest
+    abandoned.
+
+    Quick Look shows the file where it is. For a shortcut that is the
+    card with Add Shortcut at the bottom, and dismissing it puts
+    somebody back where they were, which is the only one of the three
+    that leaves a loop able to come round.
     """
     return {
-        "WFWorkflowActionIdentifier": "is.workflow.actions.openin",
+        "WFWorkflowActionIdentifier": "is.workflow.actions.previewdocument",
         "WFWorkflowActionParameters": {
             "UUID": str(uuid.uuid4()),
             "WFInput": file,
-            "WFSelectedApp": {
-                "BundleIdentifier": SHORTCUTS_APP,
-                "Name": SHORTCUTS_APP_NAME,
-                "TeamIdentifier": APPLE_TEAM,
-            },
-            # Nothing to pick: the app is named above.
-            "WFOpenInAskWhenRun": False,
+            "WFQuickLookActionFullScreen": False,
         },
     }
 
