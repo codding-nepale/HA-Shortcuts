@@ -644,17 +644,20 @@ PLAIN_LINES = {
 
 
 class FinishView(HomeAssistantView):
-    """The name of the replacement that was interrupted, if any.
+    """The names of the replacements that may be half done.
 
     Adding a shortcut ends the run that offered it, which leaves the
-    job half done: the new copy is there under the name iOS gives a
+    job unfinished: the new copy is there under the name iOS gives a
     copy whose name is taken, the old one is still there under the
     real name, and the new one is not in the folder the old one was
     in. Nothing on the phone remembers which name that was.
 
-    This does. It is the name this server last offered — a name it
-    already knew — and the first thing the next run does is read it
-    and finish the job.
+    What this answers with is the queue — everything still waiting,
+    which is where a half-swapped shortcut necessarily is, since the
+    copy the phone keeps reporting is the old one. Answering with the
+    last name offered was narrower and wrong: that lives in memory, a
+    restart forgets it, and after one neither end knew there was a
+    job to finish.
     """
 
     url = URL_FINISH
@@ -668,13 +671,11 @@ class FinishView(HomeAssistantView):
             return web.Response(status=409, text=CERTIFICATE_REQUIRED)
 
         device = request.query.get("device", "")
-        held = _offered(hass, device) if asked_for(hass, device) else None
-        said = ""
-        if held is not None:
-            one = next((x for x in store.all() if x.id == held[0]), None)
-            if one is not None:
-                said = one.name.replace("\t", " ").replace("\n", " ")
-        return web.Response(text=said, headers=PLAIN_LINES)
+        if not asked_for(hass, device):
+            return web.Response(text="", headers=PLAIN_LINES)
+        names = [one.name.replace("\t", " ").replace("\n", " ")
+                 for one in waiting_for(store)]
+        return web.Response(text="\n".join(names), headers=PLAIN_LINES)
 
 
 class PendingView(HomeAssistantView):

@@ -1924,17 +1924,29 @@ def _over(name: Any, doing: list[dict[str, Any]],
 IOS_COPY = " 2"
 
 
+# The variable holding the name being put right, while the library
+# is walked looking for it. A name rather than the loop's own item,
+# because walking the library is itself a loop and the inner one
+# would take the name over.
+BEING_REPLACED = "Being replaced"
+
+
 def finish_previous(finish: str = "") -> list[dict[str, Any]]:
-    """Finish the replacement the Shortcuts app interrupted.
+    """Finish the replacements the Shortcuts app interrupted.
 
     Adding a shortcut brings that app to the front and ends whatever
     was running, which used to be the end of the story: the new copy
     sat there called "Something 2", the old one kept the real name,
     and the new one was nowhere near the folder the old one lived in.
 
-    Nothing on the phone remembers which name was being replaced, so
-    this asks: the server offered it, the server knows. Then, and only
-    if the new copy really is there:
+    Nothing on the phone remembers which name that was. This asks,
+    and what it is told is every name still waiting — not the last
+    one offered. The difference matters: the last one offered lives
+    in this server's memory and a restart forgets it, while the queue
+    is written down. Anything left half-swapped by a run that was cut
+    off, however long ago, is put right the next time somebody taps.
+
+    Per name, and only if the new copy really is there:
 
     1. the old one goes, its folder noted on the way out;
     2. the new one takes its place in that folder;
@@ -1946,28 +1958,34 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
     that comes before any of it.
     """
     told = str(uuid.uuid4())
+    lines = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
     found = str(uuid.uuid4())
     held = str(uuid.uuid4())
-    name_of = action_output(told, "Contents of URL")
+    wanted = variable(BEING_REPLACED)
     return [
         _fetch(text(finish), told),
+        _split(action_output(told, "Contents of URL"), lines),
+        for_each(loop, action_output(lines, "Split Text")),
+        keep(BEING_REPLACED, variable(ITEM)),
         *_note_down(ARRIVED, NO),
-        *_over(name_of, _note_down(ARRIVED, YES), suffix=IOS_COPY),
+        *_over(wanted, _note_down(ARRIVED, YES), suffix=IOS_COPY),
         when_is(found, variable(ARRIVED), YES),
-        *_over(name_of, [
+        *_over(wanted, [
             keep(FOLDER_HELD, _property(FOLDER_OF)),
             apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
         ]),
-        *_over(name_of, [
+        *_over(wanted, [
             _when_any(held, variable(FOLDER_HELD)),
             apple_intent(MOVE_SHORTCUT, {
                 "folder": variable(FOLDER_HELD),
                 "shortcuts": variable(ITEM),
             }),
             closes("is.workflow.actions.conditional", held),
-            _rename(variable(ITEM), _just(name_of)),
+            _rename(variable(ITEM), _just(wanted)),
         ], suffix=IOS_COPY),
         closes("is.workflow.actions.conditional", found),
+        closes("is.workflow.actions.repeat.each", loop),
     ]
 
 
