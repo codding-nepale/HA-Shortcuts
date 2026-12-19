@@ -1833,6 +1833,42 @@ def _opens(url: str) -> dict[str, Any]:
     }
 
 
+def _just(attached: dict[str, Any]) -> dict[str, Any]:
+    """A piece of text that is nothing but one variable."""
+    return {
+        "Value": {
+            "string": "\ufffc",
+            "attachmentsByRange": {"{0, 1}": attached["Value"]},
+        },
+        "WFSerializationType": "WFTextTokenString",
+    }
+
+
+def _hand_over(file: dict[str, Any]) -> dict[str, Any]:
+    """Give a file straight to the Shortcuts app.
+
+    Opening the link instead sends the phone to whatever browser it
+    is set to, which then offers to download the thing — three taps
+    and a trip out of the app, for a file this already has. Handing
+    the file over keeps all of it inside Shortcuts; the app still
+    asks before adding it, and nothing can spare anybody that.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.openin",
+        "WFWorkflowActionParameters": {
+            "UUID": str(uuid.uuid4()),
+            "WFInput": file,
+            "WFSelectedApp": {
+                "BundleIdentifier": SHORTCUTS_APP,
+                "Name": SHORTCUTS_APP_NAME,
+                "TeamIdentifier": APPLE_TEAM,
+            },
+            # Nothing to pick: the app is named above.
+            "WFOpenInAskWhenRun": False,
+        },
+    }
+
+
 def _wait() -> dict[str, Any]:
     """Stop until whoever is holding the phone comes back.
 
@@ -2060,6 +2096,7 @@ def catchup(language: str = "", pending: str = "",
     parts = str(uuid.uuid4())
     named = str(uuid.uuid4())
     linked = str(uuid.uuid4())
+    got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
     held = "All my shortcuts"
     name_of = action_output(named, "Item from List")
@@ -2095,13 +2132,8 @@ def catchup(language: str = "", pending: str = "",
         *([when_contains(sound, action_output(linked, "Item from List"),
                          text(files))] if files else []),
         *_drop(name_of, variable(held), remember=FOLDER_HELD),
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
-            "WFWorkflowActionParameters": {
-                "UUID": str(uuid.uuid4()),
-                "WFInput": action_output(linked, "Item from List"),
-            },
-        },
+        _fetch(_just(action_output(linked, "Item from List")), got),
+        _hand_over(action_output(got, "Contents of URL")),
         _wait(),
         *_refile(name_of, FOLDER_HELD),
         *([closes("is.workflow.actions.conditional", sound)] if files
