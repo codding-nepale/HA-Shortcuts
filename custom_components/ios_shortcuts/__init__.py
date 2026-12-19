@@ -604,8 +604,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         would walk straight out of the JSON an event carries, so both
         travel encoded.
         """
+        # Whitespace first. The phone's own encoder breaks long
+        # output into lines, and a strict reading of base64 refuses a
+        # line break — quietly, since there is nothing to do with a
+        # payload that will not decode but carry on without it. One
+        # list of places arrived that way and was thrown out whole,
+        # which looked from here exactly like a phone that had sent
+        # none.
         try:
-            return base64.b64decode(packed[:limit], validate=True)
+            return base64.b64decode("".join(packed.split())[:limit],
+                                    validate=True)
         except (ValueError, BinasciiError):
             return None
 
