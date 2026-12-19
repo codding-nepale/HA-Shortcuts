@@ -3050,7 +3050,7 @@ class IosShortcutsPanel extends HTMLElement {
       if (this._phoneId) {
         card.append(this._node("button", {
           className: ON_APPLE_MOBILE ? "quiet" : "",
-          text: words.behind_send,
+          text: `${words.behind_send} · ${words.beta}`,
           onClick: async (event) => {
             const button = event.currentTarget;
             button.disabled = true;
@@ -3070,6 +3070,12 @@ class IosShortcutsPanel extends HTMLElement {
               button.disabled = false;
             }
           },
+        }));
+        // Said plainly rather than hidden: this route hands them over
+        // one at a time and depends on the phone carrying the current
+        // reporting shortcut. The one below does not.
+        card.append(this._node("p", {
+          className: "muted", text: words.behind_beta,
         }));
       }
       card.append(this._node("button", {
