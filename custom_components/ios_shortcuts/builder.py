@@ -1452,7 +1452,8 @@ SOURCE = "shortcut source"
 
 
 def inventory(event: str, carries: str, device: str,
-              called: str = "", language: str = "") -> list[dict[str, Any]]:
+              called: str = "", language: str = "",
+              scheduled: bool = False) -> list[dict[str, Any]]:
     """The one shortcut: it hands every Home Assistant shortcut over.
 
     iOS offers nobody a list of the shortcuts installed on a device —
@@ -1489,10 +1490,11 @@ def inventory(event: str, carries: str, device: str,
     loop = str(uuid.uuid4())
     branch = str(uuid.uuid4())
     return [
-        # The first thing anybody sees on opening it: how to have the
-        # phone run this by itself, written in the language the
-        # server is set to rather than in English by default.
-        _note(advice_for(language), advice),
+        # How to have the phone run this by itself, in the language
+        # the server is set to. Left out when the file carries its own
+        # automation: a paragraph explaining how to tap in a thing
+        # that is already there is a paragraph in the way.
+        *([] if scheduled else [_note(advice_for(language), advice)]),
         # Start the tally empty. Nothing matching is a real answer,
         # and the last actions still have something to read.
         _blank(empty),

@@ -716,7 +716,8 @@ class InventoryView(HomeAssistantView):
 
         body = builder.plist_bytes(builder.shortcut_plist(
             builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass), _spoken(request, hass))
+                              server_name(hass), _spoken(request, hass),
+                              scheduled=True)
             # One shortcut on the phone, not two: handed a link it
             # also brings everything else up to date, and handed
             # nothing — which is what its nightly automation hands
