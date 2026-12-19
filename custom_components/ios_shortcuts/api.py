@@ -727,7 +727,8 @@ class InventoryView(HomeAssistantView):
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
             # at the top of the shortcut.
-            triggers=builder.nightly_trigger(),
+            triggers=builder.nightly_trigger(
+                where=hass.config.time_zone or ""),
             # It is handed an address and nothing else. Saying so is
             # what keeps its first card from offering to receive
             # photos, contacts and fourteen other things.

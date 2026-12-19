@@ -25,6 +25,7 @@ import plistlib
 import re
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1010,7 +1011,8 @@ REPORT_MINUTE = 17
 
 
 def nightly_trigger(hour: int = REPORT_HOUR,
-                    minute: int = REPORT_MINUTE) -> list[dict[str, Any]]:
+                    minute: int = REPORT_MINUTE,
+                    where: str = "") -> list[dict[str, Any]]:
     """An automation that runs this shortcut at a time each day.
 
     Carried inside the file as `WFWorkflowTriggers`, which iOS 27
@@ -1028,11 +1030,25 @@ def nightly_trigger(hour: int = REPORT_HOUR,
     against is never read, which is why it is a fixed one rather than
     today's: a file built twice should come out the same.
     """
+    # The hour meant is the hour on the clock beside the bed, not the
+    # one in Greenwich. A phone that was sent 03:17 written as UTC
+    # showed it back as 04:17, having read the date and converted it:
+    # the components are what it displays, the date is what it
+    # converts. So both are written, and they agree.
+    zone = timezone.utc
+    if where:
+        try:
+            zone = ZoneInfo(where)
+        except ZoneInfoNotFoundError:
+            zone = timezone.utc
+    local = datetime(2026, 1, 1, hour, minute, tzinfo=zone)
     return [{
         "WFTriggerIdentifier": "WFTimeOfDayTrigger",
         "WFTriggerSerializedParameters": {
-            "WFTime": datetime(2026, 1, 1, hour, minute,
-                               tzinfo=timezone.utc),
+            "WFTime": local.astimezone(timezone.utc).replace(tzinfo=None),
+            # Added by the phone itself when it saves one of these,
+            # and read back off a real automation rather than guessed.
+            "WFTimeComponents": {"hour": hour, "minute": minute},
         },
         "WFTriggerUUID": str(uuid.uuid4()).upper(),
     }]
@@ -1065,6 +1081,11 @@ def shortcut_plist(actions: list[dict[str, Any]], glyph: int = 59511,
         "WFWorkflowInputContentItemClasses": takes or INPUT_CLASSES,
         "WFWorkflowActions": actions,
     }
+    if takes:
+        # True of the one shortcut here that reads what it was handed.
+        # The phone writes this itself when it saves such a shortcut;
+        # writing it here saves the phone the correction.
+        made["WFWorkflowHasShortcutInputVariables"] = True
     if triggers:
         # A phone older than iOS 27 has no idea what this key is and
         # ignores it, which is why it can go to every phone rather
