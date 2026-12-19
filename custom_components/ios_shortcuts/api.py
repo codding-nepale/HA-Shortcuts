@@ -43,7 +43,8 @@ except ImportError:  # pragma: no cover - older Home Assistant
 from . import builder, page, profile, signing
 from .const import (
     CHECK_HOST, CHECK_PATH, CHECK_PORT, DOMAIN, EVENT_IMPORT,
-    EVENT_INVENTORY, LINK_LIFETIME, PENDING_LINK_LIFETIME,
+    EVENT_INVENTORY, EVENT_TIDY, LINK_LIFETIME,
+    PENDING_LINK_LIFETIME,
     PROFILE_LINK_LIFETIME,
     REPORT_NAME, is_report_copy,
     URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
@@ -968,7 +969,8 @@ class InventoryView(HomeAssistantView):
             # the old one's name and folder, and the old one goes.
             # First, because the report below should describe a phone
             # that has been tidied rather than one caught mid-swap.
-            builder.finish_previous(finish)
+            builder.finish_previous(finish, EVENT_TIDY, device_id,
+                                    server_name(hass))
             +
             # Reporting comes next, and it has to, because of what
             # the Shortcuts app does at the other end: tapping Add

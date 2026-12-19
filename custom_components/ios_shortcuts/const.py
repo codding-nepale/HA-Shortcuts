@@ -71,6 +71,11 @@ def is_report_copy(name: str) -> bool:
 # phone reads it with Apple's own "Get My Shortcuts" and fires this,
 # through the companion app's authenticated connection.
 EVENT_INVENTORY = f"{DOMAIN}_inventory"
+# And one the tidy fires per line it is given, saying what it was
+# asked to look for and whether anything answered to it. Nothing here
+# listens: it is for watching from outside when a phone and this end
+# disagree about what is on that phone.
+EVENT_TIDY = f"{DOMAIN}_tidy"
 # And the one it fires once per shortcut on the way, each carrying
 # that shortcut whole. The inventory event closes the run.
 EVENT_IMPORT = f"{DOMAIN}_import"

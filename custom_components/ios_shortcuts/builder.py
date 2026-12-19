@@ -1990,7 +1990,29 @@ SHOULD_BE = "Its real name"
 IT_IS_THERE = "The numbered copy is there"
 
 
-def finish_previous(finish: str = "") -> list[dict[str, Any]]:
+def _tells(event: str, device: str, called: str,
+           stage: str, first: Any, second: Any) -> dict[str, Any]:
+    """Say back here what the tidy is looking at.
+
+    Whether a name sent from this end matches a name in the library
+    on the phone is the one thing neither side can see: the shortcut
+    finds nothing and carries on, and from here that looks exactly
+    like a phone that never asked. So it says what it was given and
+    what it found, and the answer arrives as an event like every
+    other.
+    """
+    return app_intent(FIRE_EVENT, {
+        "server": app_entity(SERVER_ID, called or HA_APP_NAME),
+        "eventName": event,
+        "eventData": token_text([
+            '{"device": "', device, '", "stage": "', stage, '", "a": "',
+            first, '", "b": "', second, '"}',
+        ]),
+    })
+
+
+def finish_previous(finish: str = "", telling: str = "",
+                    device: str = "", called: str = "") -> list[dict[str, Any]]:
     """Put right whatever the last run was cut off in the middle of.
 
     Every line has two halves, and which half is filled says what the
@@ -2042,6 +2064,9 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
             keep(SHOULD_BE, action_output(plain, "Item from List")),
             *_note_down(IT_IS_THERE, NO),
             *_over(wanted, _note_down(IT_IS_THERE, YES)),
+            *([_tells(telling, device, called, "line",
+                      action_output(numbered, "Item from List"),
+                      variable(IT_IS_THERE))] if telling else []),
         ]
 
     def move_into() -> list[dict[str, Any]]:
