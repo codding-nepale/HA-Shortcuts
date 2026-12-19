@@ -605,6 +605,17 @@ class PendingView(HomeAssistantView):
                 },
             )
 
+        # Absolute, because the phone has nothing to resolve a path
+        # against: a line reading "/api/ios_shortcuts/file/..." is a
+        # line Open URL quietly does nothing with, which is exactly
+        # how this looked when it was wrong.
+        try:
+            base = get_url(hass).rstrip("/")
+        except NoURLAvailableError:
+            _LOGGER.error("This instance has no address to hand out")
+            return web.Response(
+                status=503, text="This instance has no address of its own.")
+
         lines = []
         for one in store.all():
             if not one.awaiting_phone:
@@ -623,7 +634,7 @@ class PendingView(HomeAssistantView):
             # lines out of one. Neither survives the filename rules,
             # but the list is written here, not there.
             clean = one.name.replace("\t", " ").replace("\n", " ")
-            lines.append(f"{clean}\t{link}")
+            lines.append(f"{clean}\t{base}{link}")
 
         return web.Response(
             text="\n".join(lines),
