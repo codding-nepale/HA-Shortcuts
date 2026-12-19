@@ -999,13 +999,17 @@ class ShortcutStore:
         # on; its names are kept all the same.
         cleaned = [_clean(one, MAX_NAME) for one in names]
         beside = list(places or [])
+        # Paired strictly, and only when the two lists are the same
+        # length. A place that has slipped by one names a different
+        # shortcut, and what is done with a place is to delete what
+        # sits there — so a pairing that cannot be trusted is not
+        # used at all.
         where: dict[str, str] = {}
-        for spot, name in enumerate(cleaned):
-            if not name or spot >= len(beside):
-                continue
-            seat = str(beside[spot]).strip()
-            if seat.isdigit():
-                where[name] = seat[:8]
+        if len(beside) == len(cleaned):
+            for name, seat in zip(cleaned, beside):
+                spot = str(seat).strip()
+                if name and spot.isdigit():
+                    where[name] = spot[:8]
         device.shortcuts = [one for one in cleaned if one][:MAX_REPORTED]
         device.places = where
         device.reported_at = _now()
