@@ -1056,10 +1056,20 @@ class ShortcutStore:
 
         Reversible on purpose: a phone that was reset has lost the
         certificate, and saying so has to be possible.
+
+        Saying so also throws away the secret in the addresses that
+        phone's shortcut reads. A phone that is no longer trusted is
+        a phone that was reset, sold or lost, and whatever is still
+        carrying its shortcut should stop being answered. It is the
+        one revocation there is, so it is worth it being the obvious
+        one: turn trust off here and the old addresses go dead. The
+        next download mints a new secret.
         """
         device = self._record(ident, name)
         device.trusted_at = _now() if trusted else ""
         device.how = how if trusted else ""
+        if not trusted:
+            device.queue_key = ""
         await self._save()
         return device
 
