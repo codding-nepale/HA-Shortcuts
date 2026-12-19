@@ -2272,6 +2272,59 @@ def replacer(names: list[str], links: list[str], myself: str,
 CATCHUP_WORD = "update"
 
 
+# What iOS calls a shortcut whose name is already taken. Measured,
+# not assumed: every import of a name already in the library has come
+# back as that name, a space, and a two.
+IOS_COPY = " 2"
+
+
+def finish_previous(finish: str = "") -> list[dict[str, Any]]:
+    """Finish the replacement the Shortcuts app interrupted.
+
+    Adding a shortcut brings that app to the front and ends whatever
+    was running, which used to be the end of the story: the new copy
+    sat there called "Something 2", the old one kept the real name,
+    and the new one was nowhere near the folder the old one lived in.
+
+    Nothing on the phone remembers which name was being replaced, so
+    this asks: the server offered it, the server knows. Then, and only
+    if the new copy really is there:
+
+    1. the old one goes, its folder noted on the way out;
+    2. the new one takes its place in that folder;
+    3. and finally its name.
+
+    In that order, because the name cannot be taken while the old one
+    still holds it, and because deleting first and finding nothing to
+    rename would be the one outcome worth avoiding — hence the check
+    that comes before any of it.
+    """
+    told = str(uuid.uuid4())
+    found = str(uuid.uuid4())
+    held = str(uuid.uuid4())
+    name_of = action_output(told, "Contents of URL")
+    return [
+        _fetch(text(finish), told),
+        *_note_down(ARRIVED, NO),
+        *_over(name_of, _note_down(ARRIVED, YES), suffix=IOS_COPY),
+        when_is(found, variable(ARRIVED), YES),
+        *_over(name_of, [
+            keep(FOLDER_HELD, _property(FOLDER_OF)),
+            apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
+        ]),
+        *_over(name_of, [
+            _when_any(held, variable(FOLDER_HELD)),
+            apple_intent(MOVE_SHORTCUT, {
+                "folder": variable(FOLDER_HELD),
+                "shortcuts": variable(ITEM),
+            }),
+            closes("is.workflow.actions.conditional", held),
+            _rename(variable(ITEM), _just(name_of)),
+        ], suffix=IOS_COPY),
+        closes("is.workflow.actions.conditional", found),
+    ]
+
+
 def catchup(language: str = "", pending: str = "",
             files: str = "") -> list[dict[str, Any]]:
     """What the reporting shortcut does besides reporting.
@@ -2281,19 +2334,17 @@ def catchup(language: str = "", pending: str = "",
     the button, it is told: a line per shortcut, its name, a tab, and
     a link to the file.
 
-    Each turn, in this order, and the order is the whole design:
+    What comes back is one line, because the server hands out one at
+    a time: tapping Add ends this run, so anything after the offer is
+    something that will not happen. The file is fetched and shown,
+    the person taps Add, the app takes the screen, and this stops
+    there.
 
-    1. The old copy is found, its folder noted, and it is renamed
-       out of the way rather than deleted. Nothing is destroyed
-       before its replacement exists, and the replacement can land
-       under the real name instead of "... 2".
-    2. The file is fetched and handed to the Shortcuts app, which
-       asks before adding it. iOS asks every time and nothing can
-       spare anybody that.
-    3. If the new copy is there — only then — the one that stepped
-       aside is deleted and the new one takes its folder. Refuse the
-       add and the old one is still there under a name that says
-       what happened to it.
+    Nothing is renamed or deleted first. The old copy keeps its name
+    and its folder until the new one is really on the phone, and the
+    tidying — old one out, new one into its folder and under its
+    name — is the first thing the next run does. See
+    `finish_previous`.
     """
     fetched = str(uuid.uuid4())
     lines = str(uuid.uuid4())
@@ -2303,9 +2354,6 @@ def catchup(language: str = "", pending: str = "",
     linked = str(uuid.uuid4())
     got = str(uuid.uuid4())
     sound = str(uuid.uuid4())
-    held = str(uuid.uuid4())
-    back = str(uuid.uuid4())
-    name_of = action_output(named, "Item from List")
     return [
         # No question is asked of what the shortcut was handed. Two
         # comparisons were tried there and the Shortcuts app refused
@@ -2326,40 +2374,11 @@ def catchup(language: str = "", pending: str = "",
         *([when_contains(sound, action_output(linked, "Item from List"),
                          text(files))] if files else []),
 
-        # 1 — the old one steps aside, holding on to its folder.
-        *_over(name_of, [
-            keep(FOLDER_HELD, _property(FOLDER_OF)),
-            _rename(variable(ITEM), _fenced_name(name_of)),
-        ]),
-
-        # 2 — the new one arrives, under the name now free.
+        # The file, and then the card that offers to add it. This is
+        # the last thing that happens: the moment somebody taps Add,
+        # the Shortcuts app comes to the front and this run is over.
         _fetch(_just(action_output(linked, "Item from List")), got),
         _hand_over(action_output(got, "Contents of URL")),
-        # One at a time. Without this the next line runs while the
-        # question is still on screen, thirty of them stack up, and
-        # answering the last one dismisses the lot.
-        *_until_it_lands(name_of),
-        # Refused, or never answered: the one that stepped aside is
-        # put back under its own name. Nothing was lost and nothing
-        # is left wearing a mark about a replacement that never came.
-        when_is(back, variable(ARRIVED), NO),
-        *_over(name_of, [_rename(variable(ITEM), _just(name_of))],
-               suffix=STEPPED_ASIDE),
-        closes("is.workflow.actions.conditional", back),
-
-        # 3 — and only if it did arrive, the old one goes and the new
-        #     one takes its place in the folder.
-        *_over(name_of, [
-            *([_when_any(held, variable(FOLDER_HELD)),
-               apple_intent(MOVE_SHORTCUT, {
-                   "folder": variable(FOLDER_HELD),
-                   "shortcuts": variable(ITEM),
-               }),
-               closes("is.workflow.actions.conditional", held)]),
-            *_over(name_of, [
-                apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
-            ], suffix=STEPPED_ASIDE),
-        ]),
 
         *([closes("is.workflow.actions.conditional", sound)] if files
           else []),

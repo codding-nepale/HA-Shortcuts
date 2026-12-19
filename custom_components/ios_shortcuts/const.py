@@ -30,6 +30,11 @@ URL_REPLACE = f"{URL_API}/replace"
 # What the one shortcut on the phone reads when it is handed a
 # link: a line per shortcut waiting for it, name and address.
 URL_PENDING = f"{URL_API}/pending"
+# And the name of the replacement it was in the middle of when the
+# Shortcuts app cut it off, so the next run can finish the job: iOS
+# names the new copy "… 2", the old one has to go, and the new one
+# takes its name and its folder.
+URL_FINISH = f"{URL_API}/finish"
 
 # What the reporting shortcut is called once it lands on a phone. It
 # is the download's filename, which is where iOS takes the name from,

@@ -46,7 +46,8 @@ from .const import (
     PROFILE_LINK_LIFETIME, REPLACE_NAME,
     REPORT_NAME, is_report_copy,
     URL_API, URL_DEVICES, URL_FILE, URL_INSTALL,
-    URL_INVENTORY, URL_PENDING, URL_PROFILE, URL_REFRESH,
+    URL_FINISH, URL_INVENTORY, URL_PENDING, URL_PROFILE,
+    URL_REFRESH,
     URL_REPLACE, URL_STATUS,
 )
 from .identity import Identity
@@ -569,6 +570,58 @@ def asked_for(hass: HomeAssistant, device_id: str) -> bool:
     return (dt_util.utcnow() - when).total_seconds() <= ASKED_FOR_SECONDS
 
 
+# How long one offer holds the floor. The phone may start a run
+# whenever the Shortcuts app comes to the front, which during an
+# update is every few seconds, and each run asks what is waiting. One
+# answer at a time, and silence to the rest, is the only thing
+# standing between a person and six import sheets stacked on top of
+# one another.
+#
+# Long enough to read a sheet and tap Add — and an add ends the wait
+# early anyway, since what was installed leaves the queue — short
+# enough that refusing one does not hold up the rest for long.
+OFFER_HOLDS_FOR = 45
+
+
+def _offered(hass: HomeAssistant, device_id: str) -> tuple[str, Any] | None:
+    return hass.data.get(DOMAIN, {}).get("offered", {}).get(device_id)
+
+
+def next_for(hass: HomeAssistant, device_id: str,
+             queue: list[Definition]) -> Definition | None:
+    """The one shortcut to offer this phone now, if any.
+
+    Three rules, and between them they turn any number of overlapping
+    runs into one orderly queue:
+
+    1. While an offer is still warm, nobody gets anything. A second
+       run that starts because the app came to the front again is told
+       nothing and goes quietly away.
+    2. What was offered and then installed is gone from the queue, so
+       the next request moves on to the one after it — immediately,
+       with no waiting at all.
+    3. What was offered and is still waiting when the floor comes free
+       was refused, missed, or interrupted. The queue moves on anyway
+       and comes back to it on the next lap, which is better than one
+       refusal holding up the other five.
+    """
+    if not queue:
+        return None
+    held = _offered(hass, device_id)
+    order = [one.id for one in queue]
+    after = 0
+    if held is not None:
+        name, when = held
+        if name in order:
+            if (dt_util.utcnow() - when).total_seconds() < OFFER_HOLDS_FOR:
+                return None
+            after = (order.index(name) + 1) % len(order)
+    chosen = queue[after]
+    hass.data.setdefault(DOMAIN, {}).setdefault("offered", {})[device_id] = (
+        chosen.id, dt_util.utcnow())
+    return chosen
+
+
 def waiting_for(store: ShortcutStore) -> list[Definition]:
     """Everything edited here since a phone last took a copy.
 
@@ -580,6 +633,48 @@ def waiting_for(store: ShortcutStore) -> list[Definition]:
     """
     return [one for one in store.all()
             if one.awaiting_phone and not is_report_copy(one.name)]
+
+
+PLAIN_LINES = {
+    "Content-Type": "text/plain; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": "no-store",
+}
+
+
+class FinishView(HomeAssistantView):
+    """The name of the replacement that was interrupted, if any.
+
+    Adding a shortcut ends the run that offered it, which leaves the
+    job half done: the new copy is there under the name iOS gives a
+    copy whose name is taken, the old one is still there under the
+    real name, and the new one is not in the folder the old one was
+    in. Nothing on the phone remembers which name that was.
+
+    This does. It is the name this server last offered — a name it
+    already knew — and the first thing the next run does is read it
+    and finish the job.
+    """
+
+    url = URL_FINISH
+    name = f"api:{DOMAIN}:finish"
+
+    async def get(self, request: web.Request) -> web.Response:
+        _require_admin(request)
+        hass: HomeAssistant = request.app[KEY_HASS]
+        store = _store(request)
+        if not store.certificate_installed:
+            return web.Response(status=409, text=CERTIFICATE_REQUIRED)
+
+        device = request.query.get("device", "")
+        held = _offered(hass, device) if asked_for(hass, device) else None
+        said = ""
+        if held is not None:
+            one = next((x for x in store.all() if x.id == held[0]), None)
+            if one is not None:
+                said = one.name.replace("\t", " ").replace("\n", " ")
+        return web.Response(text=said, headers=PLAIN_LINES)
 
 
 class PendingView(HomeAssistantView):
@@ -631,7 +726,11 @@ class PendingView(HomeAssistantView):
                 status=503, text="This instance has no address of its own.")
 
         lines = []
-        for one in waiting_for(store):
+        # One at a time, chosen here rather than there. The phone has
+        # no way of knowing what another run of itself is doing.
+        chosen = next_for(hass, request.query.get("device", ""),
+                          waiting_for(store))
+        for one in ([chosen] if chosen is not None else []):
             try:
                 link = async_sign_path(
                     hass, file_path(one.id, one.name),
@@ -722,7 +821,7 @@ class ReplaceView(HomeAssistantView):
 
 
 def _mine(hass: HomeAssistant, request: web.Request,
-          device: str) -> tuple[str, str]:
+          device: str) -> tuple[str, str, str]:
     """The address the shortcut reads, and the one it may open.
 
     Baked into it when it is built: the list it may read, and the
@@ -737,16 +836,20 @@ def _mine(hass: HomeAssistant, request: web.Request,
     try:
         base = get_url(hass).rstrip("/")
     except NoURLAvailableError:
-        return ("", "")
+        return ("", "", "")
     try:
         pending = async_sign_path(
             hass, f"{URL_PENDING}?device={device}",
             timedelta(seconds=PENDING_LINK_LIFETIME),
             refresh_token_id=_refresh_token_id(request))
+        finish = async_sign_path(
+            hass, f"{URL_FINISH}?device={device}",
+            timedelta(seconds=PENDING_LINK_LIFETIME),
+            refresh_token_id=_refresh_token_id(request))
     except ValueError as error:
         _LOGGER.error("Could not sign the pending list: %s", error)
-        return ("", "")
-    return (f"{base}{pending}", f"{base}{URL_FILE}/")
+        return ("", "", "")
+    return (f"{base}{pending}", f"{base}{URL_FILE}/", f"{base}{finish}")
 
 
 def _spoken(request: web.Request, hass: HomeAssistant) -> str:
@@ -788,8 +891,16 @@ class InventoryView(HomeAssistantView):
             return web.Response(
                 status=404, text="No such phone is registered here.")
 
+        pending, files, finish = _mine(hass, request, device_id)
         body = builder.plist_bytes(builder.shortcut_plist(
-            # Reporting comes first, and it has to, because of what
+            # Before anything else, the job the last run was cut off
+            # in the middle of: the copy that arrived as "… 2" takes
+            # the old one's name and folder, and the old one goes.
+            # First, because the report below should describe a phone
+            # that has been tidied rather than one caught mid-swap.
+            builder.finish_previous(finish)
+            +
+            # Reporting comes next, and it has to, because of what
             # the Shortcuts app does at the other end: tapping Add
             # opens the shortcut it has just added, and that ends the
             # run. One add per run is all anybody gets — three ways
@@ -809,8 +920,7 @@ class InventoryView(HomeAssistantView):
             # also brings everything else up to date, and handed
             # nothing — which is what its nightly automation hands
             # it — it just reports.
-            + builder.catchup(_spoken(request, hass),
-                              *_mine(hass, request, device_id)),
+            + builder.catchup(_spoken(request, hass), pending, files),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
@@ -1186,5 +1296,6 @@ def register(hass: HomeAssistant) -> None:
     for view in (StatusView(), DeviceListView(), DeviceItemView(),
                  ListView(), ItemView(), FileView(), ProfileView(),
                  InstallView(), PreviewView(), InventoryView(),
-                 ReplaceView(), PendingView(), RefreshView()):
+                 ReplaceView(), PendingView(), FinishView(),
+                 RefreshView()):
         hass.http.register_view(view)

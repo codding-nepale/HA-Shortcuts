@@ -144,6 +144,25 @@ def _same(here: Definition, there: Definition) -> bool:
             == [asdict(one) for one in there.questions])
 
 
+def _copy_of_one_here(name: str, held: list[Definition]) -> bool:
+    """Is that iOS's copy of a shortcut this already knows?
+
+    A name already in the library comes back as that name, a space
+    and a number. During a replacement both copies are on the phone
+    for a moment — the old one still under the real name, the new one
+    numbered — and a report that catches that moment used to write
+    the numbered one down as a shortcut of its own, which is how
+    "Report my shortcuts 2" came to exist here.
+
+    It is not a shortcut anybody wrote. The next run gives it the
+    real name and deletes the old one; until then it is ignored.
+    """
+    head, _, tail = name.rpartition(" ")
+    if not head or not tail.isdigit():
+        return False
+    return any(one.name.casefold() == head.casefold() for one in held)
+
+
 def _edited_since(definition: Definition) -> bool:
     """Has this recipe been changed here and not yet handed over?
 
@@ -617,6 +636,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
 
         held = store.all()
+        if _copy_of_one_here(name, held):
+            _LOGGER.debug(
+                "'%s' is iOS's copy of one already here, and is left for "
+                "the next run to tidy away", name)
+            return
         existing = next(
             (one for one in held
              if one.name.casefold() == name.casefold()), None)
