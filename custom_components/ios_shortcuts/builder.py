@@ -1541,9 +1541,11 @@ def apple_intent(identifier: str,
 def _sweep(names: list[str], bucket: str) -> list[dict[str, Any]]:
     """Gather every shortcut with one of these names, then delete them.
 
-    One deletion at the end rather than one inside the loop: the
-    Shortcuts app asks before it deletes, and asking thirteen times is
-    not the same favour as asking once.
+    Kept for deleting a batch in one go. The catching-up shortcut no
+    longer works this way: it takes each one as its turn comes, so
+    that an old copy leaves and its replacement arrives together,
+    rather than every shortcut on the phone being missing at once
+    while somebody taps through thirteen import sheets.
     """
     listed = str(uuid.uuid4())
     wanted = str(uuid.uuid4())
@@ -1596,32 +1598,89 @@ def _opens(url: str) -> dict[str, Any]:
     }
 
 
+def _wait() -> dict[str, Any]:
+    """Stop until whoever is holding the phone comes back.
+
+    Opening a link hands the phone to the Shortcuts app's import
+    sheet. Without this the next line runs straight away and the
+    sheets pile up on one another; with it, each shortcut is offered,
+    waited for, and only then is the next one fetched.
+    """
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.waittoreturn",
+        "WFWorkflowActionParameters": {"UUID": str(uuid.uuid4())},
+    }
+
+
+def _drop(name: str, among: dict[str, Any]) -> list[dict[str, Any]]:
+    """Delete the one shortcut of that name, out of a list in hand."""
+    wanted = str(uuid.uuid4())
+    named = str(uuid.uuid4())
+    loop = str(uuid.uuid4())
+    branch = str(uuid.uuid4())
+    return [
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+            "WFWorkflowActionParameters": {
+                "WFTextActionText": text(FENCE + name + FENCE),
+                "UUID": wanted,
+            },
+        },
+        for_each(loop, among),
+        _named(variable(ITEM), named),
+        when_contains(
+            branch, action_output(wanted, "Text"),
+            token_text([FENCE, (named, "Name"), FENCE])),
+        apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
+        closes("is.workflow.actions.conditional", branch),
+        closes("is.workflow.actions.repeat.each", loop),
+    ]
+
+
 def replacer(names: list[str], links: list[str], myself: str,
              language: str = "") -> list[dict[str, Any]]:
     """One shortcut that brings a phone up to date and then leaves.
 
     iOS never replaces a shortcut on import. Installing one that is
     already there leaves two, the second called "... 2", and which of
-    them Siri answers to is anybody's guess. So the old copies go
+    them Siri answers to is anybody's guess. So the old copy goes
     first — and nothing outside the Shortcuts app may delete a
     shortcut, which leaves exactly one way: a shortcut that does it.
 
-    Then it opens each new one's signed link in turn. iOS asks before
-    adding every single shortcut and there is no way around that; what
-    there is, is a run that carries on afterwards, so thirteen
-    installs are thirteen taps in one place rather than thirteen trips
-    back to a browser.
+    One at a time, each in its turn: delete this one, offer its
+    replacement, wait for the person to add it, move on. A shortcut is
+    therefore missing for as long as it takes to tap Add, rather than
+    all thirteen being gone at once while somebody works through a
+    stack of sheets.
 
-    Last, it deletes itself, in a second sweep of its own. Its name is
-    deliberately not in the first list: deleting the thing that is
-    running before it has done the work is a way to do none of it.
+    The list of what is on the phone is taken once, at the start, and
+    never refreshed. That is not laziness: the copy added on the third
+    turn carries the same name as the one deleted on the third turn,
+    and a list read again on the fourth would hand it to the fourth
+    deletion. The shortcuts in hand are the ones that were there
+    before any of this began, which is exactly the set meant to go.
+
+    Last, it deletes itself. Its own name is kept out of every earlier
+    turn: deleting the thing that is running before it has done the
+    work is a way to do none of it.
     """
-    return [
+    listed = str(uuid.uuid4())
+    held = "All my shortcuts"
+    among = variable(held)
+    done: list[dict[str, Any]] = [
         _note(replace_note(language), str(uuid.uuid4())),
-        *_sweep(names, DOOMED),
-        *[_opens(one) for one in links],
-        *_sweep([myself], ITSELF),
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.getmyworkflows",
+            "WFWorkflowActionParameters": {"UUID": listed},
+        },
+        keep(held, action_output(listed, "Shortcuts")),
     ]
+    for name, link in zip(names, links):
+        done.extend(_drop(name, among))
+        done.append(_opens(link))
+        done.append(_wait())
+    done.extend(_drop(myself, among))
+    return done
 
 
 def plist_bytes(content: dict[str, Any]) -> bytes:
