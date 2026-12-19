@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
@@ -660,6 +661,26 @@ PLAIN_LINES = {
 }
 
 
+def _both_spellings(name: str) -> list[str]:
+    """That name the two ways an accent can be written.
+
+    The phone compares the text it is sent against the names in its
+    own library, letter by letter, and it writes some accents as a
+    letter followed by a mark where this end writes one character.
+    The two look identical and never match. Measured rather than
+    guessed: in one queue, every name carrying an accent was still
+    sitting beside its numbered copy after several tidy-ups, and
+    every name without one had been put right the first time.
+
+    Nothing here can know which spelling a given phone holds, so both
+    are sent. The one that matches does the work and the other finds
+    nothing, which costs a walk through the library and no harm.
+    """
+    composed = unicodedata.normalize("NFC", name)
+    decomposed = unicodedata.normalize("NFD", name)
+    return [composed] if composed == decomposed else [composed, decomposed]
+
+
 class FinishView(HomeAssistantView):
     """The names of the replacements that may be half done.
 
@@ -701,8 +722,10 @@ class FinishView(HomeAssistantView):
         phone = store.device_for_key(key)
         if phone is None:
             return web.Response(text="", headers=PLAIN_LINES)
-        names = [one.name.replace("\t", " ").replace("\n", " ")
-                 for one in waiting_for(store)]
+        names = [spelling
+                 for one in waiting_for(store)
+                 for spelling in _both_spellings(
+                     one.name.replace("\t", " ").replace("\n", " "))]
         return web.Response(text="\n".join(names), headers=PLAIN_LINES)
 
 
@@ -780,8 +803,14 @@ class PendingView(HomeAssistantView):
             # A tab or a newline in a name would make two halves out
             # of one, or two lines. Neither survives the filename
             # rules, but the line is written here, not there.
+            # Decomposed, because that is how the phone holds the
+            # name it has to find and rename out of the way. What
+            # lands afterwards is named from the file instead, which
+            # is composed — and that is the spelling every later
+            # comparison here is made in.
             clean = one.name.replace("\t", " ").replace("\n", " ")
-            lines.append(f"{clean}\t{base}{link}")
+            lines.append(
+                f"{unicodedata.normalize('NFD', clean)}\t{base}{link}")
 
         return web.Response(
             text="\n".join(lines),
