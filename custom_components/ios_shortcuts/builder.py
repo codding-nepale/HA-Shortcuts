@@ -1056,6 +1056,39 @@ def nightly_trigger(hour: int = REPORT_HOUR,
     }]
 
 
+def when_shortcuts_opens() -> list[dict[str, Any]]:
+    """An automation that runs this shortcut whenever the Shortcuts
+    app comes to the front.
+
+    Which is exactly what happens the moment somebody taps Add: the
+    app takes the screen to show what it has just added, and in doing
+    so ends the run that offered it. This turns that interruption
+    into the thing that starts the next one — tap Add, the app comes
+    up, the shortcut runs again, the next one is offered. Nothing to
+    find and nothing to tap but Add.
+
+    Opening the app for any other reason costs nothing: the run asks
+    this server what is waiting and is told nothing unless somebody
+    pressed the button within the last ten minutes.
+
+    `WFAppInFocusTrigger` with `WFSelectedApps` is the shape iOS 27's
+    own exports carry. The state is left out, because an export of
+    "is opened" carries no state key and writing one would be writing
+    a key nobody has seen.
+    """
+    return [{
+        "WFTriggerIdentifier": "WFAppInFocusTrigger",
+        "WFTriggerSerializedParameters": {
+            "WFSelectedApps": [{
+                "BundleIdentifier": SHORTCUTS_APP,
+                "Name": SHORTCUTS_APP_NAME,
+                "TeamIdentifier": APPLE_TEAM,
+            }],
+        },
+        "WFTriggerUUID": str(uuid.uuid4()).upper(),
+    }]
+
+
 # What the one shortcut this integration installs is ever handed: an
 # address, as text. Declaring the other sixteen kinds of content made
 # its first card read "Receive App Store Apps and 16 more", which is a
