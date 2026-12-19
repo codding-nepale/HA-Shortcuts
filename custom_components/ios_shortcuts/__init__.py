@@ -667,14 +667,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # a text that would not build — costs the places and not the
         # names.
         sent = str(data.get("places", ""))
-        # Said plainly, once per report. Two measurements have now
-        # disagreed about what this handler receives — the event on
-        # the bus carried a list of places, and this end behaved as
-        # though it had carried none — and no amount of reasoning
-        # settles that. The keys it actually sees do.
-        _LOGGER.warning(
-            "A report arrived carrying %s; %d characters of places",
-            sorted(data), len(sent))
         found = _unpacked(sent, MAX_REPORTED_BYTES)
         places = [one.strip() for one in
                   (found or b"").decode("utf-8", "replace").splitlines()]

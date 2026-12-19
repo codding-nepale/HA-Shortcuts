@@ -223,6 +223,15 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
             # which is the only sign from here that the shortcut on
             # it is alive and talking to this server.
             "read_at": _read_at(hass, phone["id"]),
+            # How many of its shortcuts this end knows the place of,
+            # and whether a folder was ever learned from it. Shown
+            # because they were not: an evening went into chasing a
+            # list that was arriving and being stored correctly all
+            # along, because the one view anybody could read did not
+            # mention it. A thing worth knowing about should be
+            # visible somewhere.
+            "placed": len(device.places) if device else 0,
+            "folder": bool(device and device.folder),
         })
     # The ones that are ready first: on a phone, that is the one the
     # panel should be defaulting to.
