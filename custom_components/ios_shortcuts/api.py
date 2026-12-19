@@ -53,7 +53,8 @@ from .const import (
 )
 from .identity import Identity
 from .store import (
-    BY_CHECK, BY_HAND, Definition, InvalidDefinition, ShortcutStore,
+    BY_CHECK, BY_HAND, Definition, Device, InvalidDefinition,
+    ShortcutStore,
 )
 
 # A device identifier, as Home Assistant's registry mints them.
@@ -217,6 +218,10 @@ def _merged(hass: HomeAssistant, store: ShortcutStore) -> list[dict[str, Any]]:
             # itself, so this is where anybody finds out.
             "refused": dict(device.refused) if device else {},
             "trouble": device.trouble if device else "",
+            # When that phone last read each of its two addresses,
+            # which is the only sign from here that the shortcut on
+            # it is alive and talking to this server.
+            "read_at": _read_at(hass, phone["id"]),
         })
     # The ones that are ready first: on a phone, that is the one the
     # panel should be defaulting to.
@@ -684,6 +689,52 @@ def _both_spellings(name: str) -> list[str]:
     return [composed] if composed == decomposed else [composed, decomposed]
 
 
+def _noted(hass: HomeAssistant, device_id: str, which: str) -> None:
+    """Remember that a phone read one of its two addresses.
+
+    Shown in the panel beside the phone. Not decoration: whether the
+    shortcut on a phone is reaching this server at all has been the
+    blind spot behind every evening spent guessing — a phone running
+    an older copy, or refused, or never asking, all look alike from
+    here, which is to say they look like a bug in whatever was
+    changed last.
+    """
+    hass.data.setdefault(DOMAIN, {}).setdefault("read", {}).setdefault(
+        device_id, {})[which] = dt_util.utcnow().isoformat()
+
+
+def _read_at(hass: HomeAssistant, device_id: str) -> dict[str, str]:
+    return dict(hass.data.get(DOMAIN, {}).get("read", {}).get(device_id, {}))
+
+
+def _pairs_for(store: ShortcutStore, phone: Device) -> list[str]:
+    """Each numbered copy on that phone, beside the name it should take.
+
+    iOS names a copy after the name it could not use, so what the
+    phone carries is "Evening" and "Evening 2" — the old one holding
+    the name the report describes, the new one numbered and ignored.
+    Which of those exist is something this end knows: the phone lists
+    them on every report.
+
+    Sending the pair rather than a suffix to guess at takes the
+    matching away from a loop on the phone that has to take a name
+    apart. Both spellings of each go out, because an accent written
+    one way here is written another there.
+    """
+    carried = set(phone.shortcuts)
+    lines: list[str] = []
+    for one in waiting_for(store):
+        base = one.name.replace("\t", " ").replace("\n", " ")
+        for number in range(2, 6):
+            numbered = f"{base} {number}"
+            if numbered not in carried:
+                continue
+            for spelling, plain in zip(_both_spellings(numbered),
+                                       _both_spellings(base)):
+                lines.append(f"{spelling}\t{plain}")
+    return lines
+
+
 class FinishView(HomeAssistantView):
     """The names of the replacements that may be half done.
 
@@ -710,6 +761,7 @@ class FinishView(HomeAssistantView):
     requires_auth = False
 
     async def get(self, request: web.Request, key: str) -> web.Response:
+        hass: HomeAssistant = request.app[KEY_HASS]
         store = _store(request)
         if not store.certificate_installed:
             return web.Response(status=409, text=CERTIFICATE_REQUIRED)
@@ -725,11 +777,17 @@ class FinishView(HomeAssistantView):
         phone = store.device_for_key(key)
         if phone is None:
             return web.Response(text="", headers=PLAIN_LINES)
-        names = [spelling
-                 for one in waiting_for(store)
-                 for spelling in _both_spellings(
-                     one.name.replace("\t", " ").replace("\n", " "))]
-        return web.Response(text="\n".join(names), headers=PLAIN_LINES)
+        _noted(hass, phone.id, "finish")
+        # Two kinds of line, and the phone tells them apart by the
+        # tab: a pair is a numbered copy and the name it should take,
+        # a bare name is one that may be wearing the mark this puts
+        # on a copy about to be replaced.
+        lines = _pairs_for(store, phone)
+        lines += [spelling
+                  for one in waiting_for(store)
+                  for spelling in _both_spellings(
+                      one.name.replace("\t", " ").replace("\n", " "))]
+        return web.Response(text="\n".join(lines), headers=PLAIN_LINES)
 
 
 class PendingView(HomeAssistantView):
@@ -782,6 +840,7 @@ class PendingView(HomeAssistantView):
         lines = []
         # One at a time, chosen here rather than there. The phone has
         # no way of knowing what another run of itself is doing.
+        _noted(hass, phone.id, "pending")
         chosen = next_for(hass, phone.id, waiting_for(store))
         for one in ([chosen] if chosen is not None else []):
             try:

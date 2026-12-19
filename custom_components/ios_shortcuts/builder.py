@@ -1983,56 +1983,77 @@ DOOMED = "Old copies"
 BEING_REPLACED = "Being replaced"
 
 
+# What the second half of a line of the finish list is called while
+# it is held: the name a numbered copy should be taking.
+SHOULD_BE = "Its real name"
+
+
 def finish_previous(finish: str = "") -> list[dict[str, Any]]:
     """Put right whatever the last run was cut off in the middle of.
 
-    What it is told is the queue: every name still waiting, which is
-    where a half-done swap necessarily is, since what the phone keeps
-    reporting is the old copy. Per name, two things can be found.
+    Two kinds of mess, and the server names both rather than leaving
+    the phone to work them out from a suffix:
 
-    A copy wearing the mark, which is this shortcut's own doing: it
-    steps the old one aside before offering the new, so that the real
-    name is free and what arrives is called what it should be called.
-    If the new one is there, the marked one goes and the new one
-    takes its folder; if the add was refused, the marked one gets its
-    name back and nothing was lost.
+    A line with a tab is a numbered copy and the name it should take.
+    iOS names a copy after the name it could not use, so installing
+    by hand leaves "Evening" and "Evening 2" side by side, with the
+    old one holding the name every report describes. The new one is
+    moved into the old one's folder, the old one is swept up, and the
+    new one takes the name.
 
-    Or a numbered copy, which is what iOS makes when a name is taken.
-    Nothing here makes those any more, but phones carry them from
-    earlier versions — sometimes three deep — so the old one goes,
-    and the numbered one takes its folder and its name.
+    A line without one is a name that may be wearing the mark this
+    puts on a copy it is about to replace. If the replacement
+    arrived, the marked one goes; if the add was refused, it takes
+    its name back and nothing was lost.
 
-    The marked copies are gathered and deleted together at the end:
-    iOS asks before deleting a shortcut, and one question for a run
-    is better than one per shortcut.
+    Deleting is gathered to the end so that a run asks once rather
+    than once per shortcut, and the renaming comes after the
+    deleting: a name cannot be taken while something else still
+    holds it, or iOS numbers the copy all over again.
     """
     told = str(uuid.uuid4())
     lines = str(uuid.uuid4())
-    loop = str(uuid.uuid4())
+    first = str(uuid.uuid4())
+    second = str(uuid.uuid4())
+    third = str(uuid.uuid4())
+    parts = str(uuid.uuid4())
     numbered = str(uuid.uuid4())
+    plain = str(uuid.uuid4())
+    paired = str(uuid.uuid4())
     marked = str(uuid.uuid4())
     landed = str(uuid.uuid4())
     missing = str(uuid.uuid4())
     anything = str(uuid.uuid4())
     held = str(uuid.uuid4())
     wanted = variable(BEING_REPLACED)
+    its_name = variable(SHOULD_BE)
+
+    def each(group: str) -> list[dict[str, Any]]:
+        """Open a pass over the lines, with both halves in hand."""
+        return [
+            for_each(group, action_output(lines, "Split Text")),
+            _split(variable(ITEM), parts, separator="Custom", custom=COLUMN),
+            _item(action_output(parts, "Split Text"), 1, numbered),
+            _item(action_output(parts, "Split Text"), 2, plain),
+            keep(BEING_REPLACED, action_output(numbered, "Item from List")),
+            keep(SHOULD_BE, action_output(plain, "Item from List")),
+        ]
+
     return [
         _fetch(text(finish), told),
         _split(action_output(told, "Contents of URL"), lines),
-        for_each(loop, action_output(lines, "Split Text")),
-        keep(BEING_REPLACED, variable(ITEM)),
 
-        # 1 — a numbered copy, left by a version that added before it
-        #     made room. The old one goes at once rather than into the
-        #     bucket: the numbered one is about to take its name, and
-        #     two shortcuts of one name is how iOS starts numbering.
-        *_note_down(ARRIVED, NO),
-        *_over(wanted, _note_down(ARRIVED, YES), suffix=IOS_COPY),
-        when_is(numbered, variable(ARRIVED), YES),
-        *_over(wanted, [
+        # 1 — a numbered copy takes the folder of the one it replaces,
+        #     and that one joins the bucket. A line with nothing after
+        #     the tab leaves the second half empty, which matches
+        #     nothing, which is how a bare name is ignored here.
+        *each(first),
+        *_over(its_name, [
             keep(FOLDER_HELD, _property(FOLDER_OF)),
-            apple_intent(DELETE_SHORTCUT, {"entities": variable(ITEM)}),
+            add_to(DOOMED, variable(ITEM)),
+            *_note_down(ARRIVED, YES),
         ]),
+        when_is(paired, variable(ARRIVED), YES),
         *_over(wanted, [
             _when_any(held, variable(FOLDER_HELD)),
             apple_intent(MOVE_SHORTCUT, {
@@ -2040,20 +2061,20 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
                 "shortcuts": variable(ITEM),
             }),
             closes("is.workflow.actions.conditional", held),
-            _rename(variable(ITEM), _just(wanted)),
-        ], suffix=IOS_COPY),
-        closes("is.workflow.actions.conditional", numbered),
+        ]),
+        closes("is.workflow.actions.conditional", paired),
+        *_note_down(ARRIVED, NO),
+        closes("is.workflow.actions.repeat.each", first),
 
-        # 2 — a copy this shortcut stepped aside before an add.
+        # 2 — a copy this shortcut stepped aside before an add. The
+        #     marked one goes if the replacement is there, and takes
+        #     its name back if it is not.
+        *each(second),
         *_note_down(ARRIVED, NO),
         *_over(wanted, _note_down(ARRIVED, YES), suffix=STEPPED_ASIDE),
         when_is(marked, variable(ARRIVED), YES),
-
         *_note_down(ADDED, NO),
         *_over(wanted, _note_down(ADDED, YES)),
-
-        # It arrived: the new one takes the folder, the marked one
-        # joins the bucket.
         when_is(landed, variable(ADDED), YES),
         *_over(wanted, [
             keep(FOLDER_HELD, _property(FOLDER_OF)),
@@ -2068,21 +2089,23 @@ def finish_previous(finish: str = "") -> list[dict[str, Any]]:
             closes("is.workflow.actions.conditional", held),
         ]),
         closes("is.workflow.actions.conditional", landed),
-
-        # It did not: the add was refused or never answered, so the
-        # one that stepped aside takes its name back.
         when_is(missing, variable(ADDED), NO),
         *_over(wanted, [_rename(variable(ITEM), _just(wanted))],
                suffix=STEPPED_ASIDE),
         closes("is.workflow.actions.conditional", missing),
-
         closes("is.workflow.actions.conditional", marked),
-        closes("is.workflow.actions.repeat.each", loop),
+        closes("is.workflow.actions.repeat.each", second),
 
         # One deletion for the lot, and one question.
         _when_any(anything, variable(DOOMED)),
         apple_intent(DELETE_SHORTCUT, {"entities": variable(DOOMED)}),
         closes("is.workflow.actions.conditional", anything),
+
+        # 3 — and now that the names are free, the numbered copies
+        #     take them.
+        *each(third),
+        *_over(wanted, [_rename(variable(ITEM), _just(its_name))]),
+        closes("is.workflow.actions.repeat.each", third),
     ]
 
 
