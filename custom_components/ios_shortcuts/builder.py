@@ -1398,6 +1398,70 @@ HOW_TO_REPLACE = {
 }
 
 
+# What to say when the automation travels with the file. It arrives
+# switched off and nothing can change that: an automation switched on
+# by hand and read back carries no key saying so — measured, not
+# assumed — so the toggle is Apple's own consent, like the sheet that
+# asks before adding a shortcut. One line, at the top, where the
+# person who has to tick it is already looking.
+TICK_THE_BOX = {
+    "en": ("Its automation came with it, switched off: open this "
+           "shortcut, find the time below, and turn Automation on. "
+           "Once, and it runs by itself every night."),
+    "fr": ("Son automatisation est arrivée avec lui, désactivée : "
+           "ouvrez ce raccourci, trouvez l'heure ci-dessous et activez "
+           "Automatisation. Une fois, et il tourne tout seul chaque "
+           "nuit."),
+    "de": ("Seine Automation kam mit, ausgeschaltet: Diesen Kurzbefehl "
+           "öffnen, unten die Uhrzeit suchen und Automation "
+           "einschalten. Einmal, dann läuft er jede Nacht von selbst."),
+    "es": ("Su automatización vino con él, desactivada: abra este "
+           "atajo, busque la hora más abajo y active Automatización. "
+           "Una vez, y se ejecuta solo cada noche."),
+    "it": ("La sua automazione è arrivata con lui, disattivata: apri "
+           "questo comando rapido, trova l'ora qui sotto e attiva "
+           "Automazione. Una volta, e va da solo ogni notte."),
+    "nl": ("De automatisering kwam mee, uitgeschakeld: open deze "
+           "opdracht, zoek de tijd hieronder en zet Automatisering "
+           "aan. Eén keer, en hij draait elke nacht vanzelf."),
+    "pt": ("A automação veio com ele, desligada: abra este atalho, "
+           "encontre a hora abaixo e ligue Automação. Uma vez, e corre "
+           "sozinho todas as noites."),
+    "pl": ("Automatyzacja przyszła razem z nim, wyłączona: otwórz ten "
+           "skrót, znajdź poniżej godzinę i włącz Automatyzację. Raz, "
+           "i będzie działać sam każdej nocy."),
+    "cs": ("Automatizace přišla s ním, vypnutá: otevřete tuto zkratku, "
+           "najděte níže čas a zapněte Automatizaci. Jednou, a poběží "
+           "každou noc sama."),
+    "sk": ("Automatizácia prišla s ním, vypnutá: otvorte túto skratku, "
+           "nájdite nižšie čas a zapnite Automatizáciu. Raz, a pobeží "
+           "každú noc sama."),
+    "da": ("Automatiseringen fulgte med, slået fra: åbn denne genvej, "
+           "find tidspunktet nedenfor, og slå Automatisering til. Én "
+           "gang, så kører den af sig selv hver nat."),
+    "nb": ("Automatiseringen fulgte med, slått av: åpne denne "
+           "snarveien, finn tidspunktet nedenfor og slå på "
+           "Automatisering. Én gang, så går den av seg selv hver natt."),
+    "sv": ("Automationen följde med, avstängd: öppna den här genvägen, "
+           "hitta tiden nedan och slå på Automation. En gång, sedan "
+           "går den av sig själv varje natt."),
+    "ru": ("Автоматизация пришла вместе с ним, выключенной: откройте "
+           "команду, найдите ниже время и включите «Автоматизация». "
+           "Один раз — и она работает каждую ночь сама."),
+    "zh-Hans": ("自动化已随它一起到达，但处于关闭状态：打开这个快捷指令，"
+                "在下方找到时间，把「自动化」打开。只需一次，"
+                "此后每晚自动运行。"),
+}
+
+
+def tick_note(language: str | None) -> str:
+    """The one thing left for somebody to do, in their language."""
+    spoken = language or "en"
+    return (TICK_THE_BOX.get(spoken)
+            or TICK_THE_BOX.get(spoken.split("-")[0])
+            or TICK_THE_BOX["en"])
+
+
 def replace_note(language: str | None) -> str:
     """What the clearing shortcut says about itself, in that language."""
     spoken = language or "en"
@@ -1511,11 +1575,12 @@ def inventory(event: str, carries: str, device: str,
     loop = str(uuid.uuid4())
     branch = str(uuid.uuid4())
     return [
-        # How to have the phone run this by itself, in the language
-        # the server is set to. Left out when the file carries its own
-        # automation: a paragraph explaining how to tap in a thing
-        # that is already there is a paragraph in the way.
-        *([] if scheduled else [_note(advice_for(language), advice)]),
+        # When the file carries no automation: how to make one by
+        # hand. When it does: the one line that still needs a finger,
+        # since an automation arrives switched off and nothing in a
+        # file can switch it on.
+        _note(tick_note(language) if scheduled else advice_for(language),
+              advice),
         # Start the tally empty. Nothing matching is a real answer,
         # and the last actions still have something to read.
         _blank(empty),

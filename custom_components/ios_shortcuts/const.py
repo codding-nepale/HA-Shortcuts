@@ -66,12 +66,16 @@ CHECK_PATH = "/trust"
 # Shortcuts app — open, confirm, add — and five minutes was not enough.
 LINK_LIFETIME = 900
 
-# How long the address written inside the reporting shortcut
-# stays good. It is not a link somebody is about to click: it
-# sits on a phone and is read whenever an update is asked for,
-# so it is measured in weeks rather than minutes. When it does
-# expire, installing the shortcut again mints a new one.
-PENDING_LINK_LIFETIME = 30 * 24 * 3600
+# How long the address written inside the reporting shortcut stays
+# good. It is not a link somebody is about to click: it sits on a
+# phone and is read whenever an update is asked for, so it cannot be
+# minutes. It is a credential all the same — anybody who can read the
+# shortcut off that phone can ask this server what is waiting, and
+# follow the short-lived links it answers with — so it is a week
+# rather than a month, and installing the shortcut again mints a new
+# one. A phone that can be read by somebody else has the companion
+# app's own token on it too, which is a larger key than this one.
+PENDING_LINK_LIFETIME = 7 * 24 * 3600
 
 # The profile link lives inside a page that was itself just opened, so
 # it only has to survive the few seconds until Safari follows it.
