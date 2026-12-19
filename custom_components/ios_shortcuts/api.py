@@ -103,6 +103,11 @@ def _identity(request: web.Request) -> Identity:
     return _part(request, "identity")
 
 
+# What Home Assistant calls the signature it puts on a link. Named
+# here so that a view can ask whether it was shown one.
+SIGNED = "authSig"
+
+
 def _require_admin(request: web.Request) -> None:
     """Managing shortcuts is an administrator's job.
 
@@ -510,12 +515,18 @@ class FileView(HomeAssistantView):
 
     async def get(self, request: web.Request, ident: str,
                   named: str = "") -> web.Response:
-        # The signature is the authorisation, and nothing else can
-        # be: these links are minted for a phone that holds no
+        # A signature is the authorisation, and for the phone it has
+        # to be: these links are minted for something that holds no
         # account, against Home Assistant's own read-only content
-        # user. Asking for an administrator on top of that turned
-        # every download into "401: Unauthorized" — which is what the
-        # phone showed, on a link this server had just handed it.
+        # user, so demanding an administrator as well turned every
+        # download into "401: Unauthorized" on a link this server had
+        # just handed out.
+        #
+        # Without one, the old rule stands. An account is not a
+        # reason to be given somebody else's shortcut, even if its
+        # identifier were ever guessed.
+        if not request.query.get(SIGNED):
+            _require_admin(request)
         store = _store(request)
         definition = store.get(ident)
         if definition is None:
