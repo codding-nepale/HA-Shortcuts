@@ -761,6 +761,53 @@ class PendingView(HomeAssistantView):
         )
 
 
+def _mine(hass: HomeAssistant, request: web.Request,
+          device: str) -> tuple[str, str, str]:
+    """The address the shortcut reads, and the one it may open.
+
+    Baked into it when it is built: the list it may read, and the
+    files it may open. Anything else handed to that shortcut — by a
+    web page opening `shortcuts://run-shortcut` with an input of its
+    own, say — fails the first comparison and nothing happens.
+
+    An instance with no address of its own leaves both empty, and the
+    shortcut falls back to acting on anything it is handed, which is
+    what it did before this and is no worse than it was.
+    """
+    try:
+        base = get_url(hass).rstrip("/")
+    except NoURLAvailableError:
+        return ("", "", "")
+    try:
+        pending = async_sign_path(
+            hass, f"{URL_PENDING}?device={device}",
+            timedelta(seconds=PENDING_LINK_LIFETIME),
+            refresh_token_id=_refresh_token_id(request))
+        finish = async_sign_path(
+            hass, f"{URL_FINISH}?device={device}",
+            timedelta(seconds=PENDING_LINK_LIFETIME),
+            refresh_token_id=_refresh_token_id(request))
+    except ValueError as error:
+        _LOGGER.error("Could not sign the pending list: %s", error)
+        return ("", "", "")
+    return (f"{base}{pending}", f"{base}{URL_FILE}/", f"{base}{finish}")
+
+
+def _spoken(request: web.Request, hass: HomeAssistant) -> str:
+    """Which language to write the shortcut's instructions in.
+
+    The person downloading it reads Home Assistant in their own
+    language, which is not always the server's — a house set up in
+    English, read in French. The panel says which when it asks for
+    the link, and the signature covers that, so it cannot be a
+    stranger's choice. Without one, the server's.
+    """
+    asked = request.query.get("lang", "")
+    if LANGUAGE_PATTERN.match(asked):
+        return asked
+    return hass.config.language or ""
+
+
 class InventoryView(HomeAssistantView):
     """The shortcut that reports what is already on a phone.
 
