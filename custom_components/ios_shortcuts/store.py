@@ -13,8 +13,10 @@ fact has to survive a restart like the rest.
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
+import secrets
 import unicodedata
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -108,6 +110,14 @@ class Device:
     refused: dict[str, str] = field(default_factory=dict)
     # Something wrong with the whole report rather than one shortcut.
     trouble: str = ""
+    # The secret in the two addresses the shortcut on this phone
+    # reads. It is here, rather than in a signed link, because Home
+    # Assistant's signing secret is made in memory and never written
+    # down: every restart invalidates every link signed before it,
+    # and the addresses inside a shortcut on a phone are written once
+    # and kept for months. One restart and the phone was locked out,
+    # which is exactly what happened — repeatedly.
+    queue_key: str = ""
 
     @property
     def trusted(self) -> bool:
@@ -118,6 +128,7 @@ class Device:
         return Device(
             id=str(raw.get("id", ""))[:32],
             name=_clean(raw.get("name"), MAX_NAME),
+            queue_key=_hex(raw.get("queue_key")),
             profile_at=str(raw.get("profile_at", "")),
             trusted_at=str(raw.get("trusted_at", "")),
             how=str(raw.get("how", "")),
@@ -805,6 +816,17 @@ class Definition:
                 )
 
 
+def _hex(value: Any) -> str:
+    """A secret as it was written, or nothing at all.
+
+    Anything that is not thirty-two hexadecimal characters is not one
+    of ours, and treating it as one would mean comparing a stranger's
+    string against every phone's key.
+    """
+    text = "" if value is None else str(value)
+    return text if re.fullmatch(r"[0-9a-f]{32}", text) else ""
+
+
 def _clean(value: Any, limit: int) -> str:
     """A short, printable, single-line version of whatever came in.
 
@@ -992,6 +1014,36 @@ class ShortcutStore:
         else:
             device.refused.pop(title, None)
         await self._save()
+
+    async def queue_key(self, ident: str, name: str = "") -> str:
+        """The secret in the addresses this phone's shortcut reads.
+
+        Made once and kept, which is the whole point of it. Home
+        Assistant's own signed links are signed with a secret made in
+        memory at startup and never written down, so every restart
+        invalidates every link signed before it — and the addresses
+        inside a shortcut on a phone are written once and expected to
+        work for months. This one survives.
+        """
+        device = self._record(ident, name)
+        if not device.queue_key:
+            device.queue_key = secrets.token_hex(16)
+            await self._save()
+        return device.queue_key
+
+    def device_for_key(self, key: str) -> Device | None:
+        """Whose phone that secret belongs to, if anybody's.
+
+        Compared without giving away how much of it was right.
+        """
+        wanted = _hex(key)
+        if not wanted:
+            return None
+        for device in self._devices.values():
+            if device.queue_key and hmac.compare_digest(
+                    device.queue_key, wanted):
+                return device
+        return None
 
     async def mark_profile_sent(self, ident: str, name: str = "") -> None:
         self._record(ident, name).profile_at = _now()

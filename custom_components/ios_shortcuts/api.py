@@ -432,7 +432,11 @@ class DeviceItemView(HomeAssistantView):
                 ident, trusted, how, known[ident])
         except InvalidDefinition as error:
             return self.json({"error": str(error)}, status_code=400)
-        return self.json(device.to_dict())
+        # Everything but the phone's secret, which has no business in
+        # a browser: the panel never needs it and a page that holds
+        # it is one more place it can leak from.
+        said = {k: v for k, v in device.to_dict().items() if k != "queue_key"}
+        return self.json(said)
 
 
 class ListView(HomeAssistantView):
@@ -660,18 +664,22 @@ class FinishView(HomeAssistantView):
     job to finish.
     """
 
-    url = URL_FINISH
+    url = f"{URL_FINISH}/{{key}}"
     name = f"api:{DOMAIN}:finish"
+    # The secret in the address is the whole of the authorisation,
+    # and it has to be: see `ShortcutStore.queue_key`. What it buys
+    # whoever holds it is the names of the shortcuts waiting for one
+    # phone, in the ten minutes after somebody pressed the button.
+    requires_auth = False
 
-    async def get(self, request: web.Request) -> web.Response:
-        _require_admin(request)
+    async def get(self, request: web.Request, key: str) -> web.Response:
         hass: HomeAssistant = request.app[KEY_HASS]
         store = _store(request)
         if not store.certificate_installed:
             return web.Response(status=409, text=CERTIFICATE_REQUIRED)
 
-        device = request.query.get("device", "")
-        if not asked_for(hass, device):
+        phone = store.device_for_key(key)
+        if phone is None or not asked_for(hass, phone.id):
             return web.Response(text="", headers=PLAIN_LINES)
         names = [one.name.replace("\t", " ").replace("\n", " ")
                  for one in waiting_for(store)]
@@ -692,11 +700,14 @@ class PendingView(HomeAssistantView):
     lying about.
     """
 
-    url = URL_PENDING
+    url = f"{URL_PENDING}/{{key}}"
     name = f"api:{DOMAIN}:pending"
+    # As with the address above: the secret is the authorisation, and
+    # the file links handed out here are signed and live fifteen
+    # minutes.
+    requires_auth = False
 
-    async def get(self, request: web.Request) -> web.Response:
-        _require_admin(request)
+    async def get(self, request: web.Request, key: str) -> web.Response:
         hass: HomeAssistant = request.app[KEY_HASS]
         store = _store(request)
         if not store.certificate_installed:
@@ -707,15 +718,9 @@ class PendingView(HomeAssistantView):
         # nothing unless somebody pressed the button a moment ago —
         # which is what keeps an unattended run from opening thirteen
         # import sheets at a sleeping phone.
-        if not asked_for(hass, request.query.get("device", "")):
-            return web.Response(
-                text="",
-                headers={
-                    "Content-Type": "text/plain; charset=utf-8",
-                    "X-Content-Type-Options": "nosniff",
-                    "Cache-Control": "no-store",
-                },
-            )
+        phone = store.device_for_key(key)
+        if phone is None or not asked_for(hass, phone.id):
+            return web.Response(text="", headers=PLAIN_LINES)
 
         # Absolute, because the phone has nothing to resolve a path
         # against: a line reading "/api/ios_shortcuts/file/..." is a
@@ -731,15 +736,18 @@ class PendingView(HomeAssistantView):
         lines = []
         # One at a time, chosen here rather than there. The phone has
         # no way of knowing what another run of itself is doing.
-        chosen = next_for(hass, request.query.get("device", ""),
-                          waiting_for(store))
+        chosen = next_for(hass, phone.id, waiting_for(store))
         for one in ([chosen] if chosen is not None else []):
             try:
+                # Signed against Home Assistant's own content user
+                # rather than whoever asked: this request carries no
+                # account at all, and the link is wanted for the next
+                # quarter of an hour by a phone, not by a person.
                 link = async_sign_path(
                     hass, file_path(one.id, one.name),
                     timedelta(seconds=LINK_LIFETIME),
-                    refresh_token_id=_refresh_token_id(request))
-            except ValueError as error:
+                    use_content_user=True)
+            except (ValueError, KeyError) as error:
                 _LOGGER.error("Could not sign a shortcut link: %s", error)
                 return web.Response(
                     status=500,
@@ -766,36 +774,32 @@ class PendingView(HomeAssistantView):
         )
 
 
-def _mine(hass: HomeAssistant, request: web.Request,
-          device: str) -> tuple[str, str, str]:
-    """The address the shortcut reads, and the one it may open.
+def _mine(hass: HomeAssistant, key: str) -> tuple[str, str, str]:
+    """The addresses the shortcut reads, and the files it may open.
 
-    Baked into it when it is built: the list it may read, and the
-    files it may open. Anything else handed to that shortcut — by a
+    Baked into it when it is built: what is waiting, what is still to
+    be finished, and the beginning of every file address it is
+    allowed to follow. Anything else handed to that shortcut — by a
     web page opening `shortcuts://run-shortcut` with an input of its
-    own, say — fails the first comparison and nothing happens.
+    own, say — fails the comparison and nothing happens.
 
-    An instance with no address of its own leaves both empty, and the
-    shortcut falls back to acting on anything it is handed, which is
-    what it did before this and is no worse than it was.
+    The two addresses carry the phone's own secret rather than a
+    signature, and they have to: Home Assistant's signing secret is
+    made in memory at startup and never written down, so every
+    restart would lock the phone out of a shortcut it had been
+    carrying happily for weeks.
+
+    An instance with no address of its own leaves all three empty,
+    and the shortcut falls back to acting on anything it is handed,
+    which is what it did before this and no worse.
     """
     try:
         base = get_url(hass).rstrip("/")
     except NoURLAvailableError:
         return ("", "", "")
-    try:
-        pending = async_sign_path(
-            hass, f"{URL_PENDING}?device={device}",
-            timedelta(seconds=PENDING_LINK_LIFETIME),
-            refresh_token_id=_refresh_token_id(request))
-        finish = async_sign_path(
-            hass, f"{URL_FINISH}?device={device}",
-            timedelta(seconds=PENDING_LINK_LIFETIME),
-            refresh_token_id=_refresh_token_id(request))
-    except ValueError as error:
-        _LOGGER.error("Could not sign the pending list: %s", error)
-        return ("", "", "")
-    return (f"{base}{pending}", f"{base}{URL_FILE}/", f"{base}{finish}")
+    return (f"{base}{URL_PENDING}/{key}",
+            f"{base}{URL_FILE}/",
+            f"{base}{URL_FINISH}/{key}")
 
 
 def _spoken(request: web.Request, hass: HomeAssistant) -> str:
@@ -837,7 +841,8 @@ class InventoryView(HomeAssistantView):
             return web.Response(
                 status=404, text="No such phone is registered here.")
 
-        pending, files, finish = _mine(hass, request, device_id)
+        pending, files, finish = _mine(hass, await store.queue_key(
+            device_id, known.get(device_id, "")))
         body = builder.plist_bytes(builder.shortcut_plist(
             # Before anything else, the job the last run was cut off
             # in the middle of: the copy that arrived as "… 2" takes
