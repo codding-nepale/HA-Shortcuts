@@ -926,11 +926,7 @@ class InventoryView(HomeAssistantView):
             # ignores the key and still has the instructions written
             # at the top of the shortcut.
             triggers=builder.nightly_trigger(
-                where=hass.config.time_zone or "")
-            # And the one that makes an update run itself: adding a
-            # shortcut brings the Shortcuts app to the front, which
-            # is this trigger's cue to start the next one.
-            + builder.when_shortcuts_opens(),
+                where=hass.config.time_zone or ""),
             # It is handed an address and nothing else. Saying so is
             # what keeps its first card from offering to receive
             # photos, contacts and fourteen other things.

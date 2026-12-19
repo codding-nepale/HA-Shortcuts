@@ -1056,37 +1056,29 @@ def nightly_trigger(hour: int = REPORT_HOUR,
     }]
 
 
-def when_shortcuts_opens() -> list[dict[str, Any]]:
-    """An automation that runs this shortcut whenever the Shortcuts
-    app comes to the front.
-
-    Which is exactly what happens the moment somebody taps Add: the
-    app takes the screen to show what it has just added, and in doing
-    so ends the run that offered it. This turns that interruption
-    into the thing that starts the next one — tap Add, the app comes
-    up, the shortcut runs again, the next one is offered. Nothing to
-    find and nothing to tap but Add.
-
-    Opening the app for any other reason costs nothing: the run asks
-    this server what is waiting and is told nothing unless somebody
-    pressed the button within the last ten minutes.
-
-    `WFAppInFocusTrigger` with `WFSelectedApps` is the shape iOS 27's
-    own exports carry. The state is left out, because an export of
-    "is opened" carries no state key and writing one would be writing
-    a key nobody has seen.
-    """
-    return [{
-        "WFTriggerIdentifier": "WFAppInFocusTrigger",
-        "WFTriggerSerializedParameters": {
-            "WFSelectedApps": [{
-                "BundleIdentifier": SHORTCUTS_APP,
-                "Name": SHORTCUTS_APP_NAME,
-                "TeamIdentifier": APPLE_TEAM,
-            }],
-        },
-        "WFTriggerUUID": str(uuid.uuid4()).upper(),
-    }]
+# There was a second automation here, and it was a good idea that
+# does not work. Tapping Add brings the Shortcuts app to the front,
+# so a trigger on that app opening would have started the next turn
+# by itself: tap Add, tap Add, tap Add, and nothing else to do.
+#
+# `WFAppInFocusTrigger` with `WFSelectedApps` — a list of
+# `{BundleIdentifier, Name, TeamIdentifier}` — is the shape iOS 27
+# exports carry, and the phone took it. What the phone will not do
+# is let a run started that way put anything on the screen:
+#
+#     ToolKit client implementation did not implement a
+#     ToolDialogHandler and dropped an incoming dialog request on
+#     the floor.
+#
+# An automation runs without a screen, and the card that offers to
+# add a shortcut is a screen. Neither `previewdocument` nor
+# `DeleteWorkflowAction` has a parameter that would ask for less —
+# both were read off Apple's own table of iOS 27 parameters.
+#
+# So the offer belongs to a run a person started, and the nightly
+# trigger above is the only one shipped. That one is safe for the
+# same reason it is useful: it asks what is waiting, is told nothing
+# unless a button was pressed minutes ago, and shows nothing.
 
 
 # What the one shortcut this integration installs is ever handed: an
