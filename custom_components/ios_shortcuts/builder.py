@@ -1716,6 +1716,10 @@ SHORTCUTS_APP = "com.apple.shortcuts"
 SHORTCUTS_APP_NAME = "Shortcuts"
 APPLE_TEAM = "0000000000"
 DELETE_SHORTCUT = "DeleteWorkflowAction"
+# Reading a shortcut's folder works; moving one into a folder does
+# not, because the app will not take a folder as a value and asks
+# instead, once per shortcut. Kept named because it was measured and
+# because the day Apple accepts one, this is what it is called.
 MOVE_SHORTCUT = "MoveShortcutToFolderAction"
 RENAME_SHORTCUT = "RenameShortcutAction"
 
@@ -2197,7 +2201,6 @@ def finish_previous(finish: str = "", telling: str = "",
     naming = str(uuid.uuid4())
     newer = str(uuid.uuid4())
     oldest = str(uuid.uuid4())
-    held = str(uuid.uuid4())
     took = action_output(newer, "Item from List")
     goes = action_output(oldest, "Item from List")
     return [
@@ -2224,14 +2227,13 @@ def finish_previous(finish: str = "", telling: str = "",
                   action_output(naming, "Item from List"),
                   _property_of(goes, "Name"))] if telling else []),
 
-        keep(FOLDER_HELD, _property_of(goes, FOLDER_OF)),
-        _when_any(held, variable(FOLDER_HELD)),
-        apple_intent(MOVE_SHORTCUT, {
-            "folder": variable(FOLDER_HELD),
-            "shortcuts": took,
-        }),
-        closes("is.workflow.actions.conditional", held),
-
+        # No moving. The folder a shortcut lives in can be read, and
+        # that reading is good — the old copy answers with the folder
+        # itself. Handing that folder back to the action that moves a
+        # shortcut is where it stops: the Shortcuts app will not take
+        # a folder as a value, it stops and asks which one, on every
+        # single shortcut. One question per shortcut, for tidiness,
+        # is worse than landing where iOS puts a new import.
         apple_intent(DELETE_SHORTCUT, {"entities": goes}),
         _rename(took, _just(action_output(naming, "Item from List"))),
 
