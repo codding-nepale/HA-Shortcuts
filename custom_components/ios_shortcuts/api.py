@@ -510,10 +510,12 @@ class FileView(HomeAssistantView):
 
     async def get(self, request: web.Request, ident: str,
                   named: str = "") -> web.Response:
-        # A signed link carries the identity of whoever asked for it,
-        # so this costs the phone nothing and shuts the door on anyone
-        # else with an account and a guess at the identifier.
-        _require_admin(request)
+        # The signature is the authorisation, and nothing else can
+        # be: these links are minted for a phone that holds no
+        # account, against Home Assistant's own read-only content
+        # user. Asking for an administrator on top of that turned
+        # every download into "401: Unauthorized" — which is what the
+        # phone showed, on a link this server had just handed it.
         store = _store(request)
         definition = store.get(ident)
         if definition is None:
