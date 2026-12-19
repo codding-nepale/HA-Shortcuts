@@ -789,15 +789,25 @@ class InventoryView(HomeAssistantView):
                 status=404, text="No such phone is registered here.")
 
         body = builder.plist_bytes(builder.shortcut_plist(
-            builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                              server_name(hass), _spoken(request, hass),
-                              scheduled=True)
             # One shortcut on the phone, not two: handed a link it
-            # also brings everything else up to date, and handed
-            # nothing — which is what its nightly automation hands
-            # it — it just reports.
-            + builder.catchup(_spoken(request, hass),
-                              *_mine(hass, request, device_id)),
+            # brings everything up to date, and handed nothing —
+            # which is what its nightly automation hands it — it
+            # just reports.
+            #
+            # Updating comes first, and that order is the whole of a
+            # bug that cost an evening. A report says "this is what
+            # the phone carries", and a copy that matches the recipe
+            # here is taken as installed — which is also exactly what
+            # an untouched phone looks like when the recipe has not
+            # changed. Report first and the queue empties itself
+            # before the loop has read it: thirty shortcuts marked
+            # installed, nothing installed. Report last and it says
+            # what the run actually did.
+            builder.catchup(_spoken(request, hass),
+                            *_mine(hass, request, device_id))
+            + builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
+                                server_name(hass), _spoken(request, hass),
+                                scheduled=True),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
