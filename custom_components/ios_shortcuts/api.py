@@ -789,25 +789,28 @@ class InventoryView(HomeAssistantView):
                 status=404, text="No such phone is registered here.")
 
         body = builder.plist_bytes(builder.shortcut_plist(
-            # One shortcut on the phone, not two: handed a link it
-            # brings everything up to date, and handed nothing —
-            # which is what its nightly automation hands it — it
-            # just reports.
+            # Reporting comes first, and it has to, because of what
+            # the Shortcuts app does at the other end: tapping Add
+            # opens the shortcut it has just added, and that ends the
+            # run. One add per run is all anybody gets — three ways
+            # in were tried on a phone and all three end the same way.
             #
-            # Updating comes first, and that order is the whole of a
-            # bug that cost an evening. A report says "this is what
-            # the phone carries", and a copy that matches the recipe
-            # here is taken as installed — which is also exactly what
-            # an untouched phone looks like when the recipe has not
-            # changed. Report first and the queue empties itself
-            # before the loop has read it: thirty shortcuts marked
-            # installed, nothing installed. Report last and it says
-            # what the run actually did.
-            builder.catchup(_spoken(request, hass),
-                            *_mine(hass, request, device_id))
-            + builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
-                                server_name(hass), _spoken(request, hass),
-                                scheduled=True),
+            # So the run cannot report what it installed. It reports
+            # what it is carrying, at the start, and that is what
+            # moves the queue on: the copy added a moment ago now
+            # matches the recipe here and drops out of the queue, and
+            # the one whose add was refused does not and stays. Then
+            # it offers the next one and is cut off, and the phone is
+            # sent a fresh notification so the next tap is to hand.
+            builder.inventory(EVENT_INVENTORY, EVENT_IMPORT, device_id,
+                              server_name(hass), _spoken(request, hass),
+                              scheduled=True)
+            # One shortcut on the phone, not two: handed a link it
+            # also brings everything else up to date, and handed
+            # nothing — which is what its nightly automation hands
+            # it — it just reports.
+            + builder.catchup(_spoken(request, hass),
+                              *_mine(hass, request, device_id)),
             # The automation travels inside the file now. A phone on
             # iOS 27 reads it and schedules itself; an older one
             # ignores the key and still has the instructions written
@@ -1016,6 +1019,10 @@ async def offer(hass: HomeAssistant, device_id: str) -> None:
             # Louder than the reporting nudge: this one answers a
             # button somebody just pressed, and it expires.
             "push": {"interruption-level": "active"},
+            # One of these per shortcut installed, so they replace
+            # one another rather than filling the lock screen with
+            # thirty identical offers.
+            "tag": f"{DOMAIN}_update",
         },
     }, blocking=True)
 

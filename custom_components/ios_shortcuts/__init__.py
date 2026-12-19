@@ -546,6 +546,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await store.record_inventory(
             device, [one for one in names if one][:MAX_REPORTED_NAMES])
 
+        # And, if this report came in the middle of somebody updating
+        # a phone, the offer of the next one.
+        #
+        # The Shortcuts app ends the run when a shortcut is added, so
+        # a run installs one and stops. Without this, carrying on
+        # means finding the button again for each of twenty-six; with
+        # it, the next tap is already on the lock screen, and it goes
+        # quiet by itself when the queue is empty, which is also how
+        # somebody knows it is finished.
+        if api.asked_for(hass, device) and api.waiting_for(store):
+            try:
+                await api.offer(hass, device)
+            except api.Unreachable as missing:
+                _LOGGER.debug(
+                    "Could not offer the next shortcut: %s", missing)
+
     async def imported(event: Event) -> None:
         """A phone handing one of its shortcuts over, whole.
 
